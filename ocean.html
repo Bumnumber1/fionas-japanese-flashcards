@@ -1404,6 +1404,8 @@
 <script src="curriculum_y1.js"></script>
 <script src="year1-review-data.js"></script>
 <script src="garden-material.js"></script>
+<script src="wordcats.js"></script>
+<script src="custom-practice-data.js"></script>
 <script src="garden-session.js"></script>
 <script>
 // =========================================================================
@@ -4062,7 +4064,7 @@ let fontLoaded = false;
 function preloadKvg() {
     if (window.GardenSession) {
         const intro = document.querySelector("#introOverlay h1, #introOverlay h2");
-        if (intro) intro.textContent = gameKanji.length ? "Garden Ocean Adventure" : "Choose a checked word with ocean kanji in the garden.";
+        if (intro) intro.textContent = GardenSession.custom ? (gameKanji.length ? 'Ocean Adventure' : 'Select a kanji from Ocean Adventure.') : (gameKanji.length ? "Garden Ocean Adventure" : "Choose a checked word with ocean kanji in the garden.");
         const button = document.querySelector(".intro-btn");
         if (button) button.disabled = !gameKanji.length;
     }
@@ -4160,7 +4162,7 @@ setTimeout(() => {
     <script>
         // Offline support: caches all course assets after the first visit
         if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-            navigator.serviceWorker.register('sw.js');
+            navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
         }
     </script>
 </body>

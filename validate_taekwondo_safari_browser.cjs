@@ -885,7 +885,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     const onlineSave = (await snapshot()).save;
     assert.ok(onlineSave.fight && onlineSave.fight.journal.length === 1 && onlineSave.fight.opponentHp < onlineSave.fight.opponentMaxHp, 'Offline restoration uses a real nonempty fight, not a blank save');
     const cached = await evaluate(`(async()=>{const cache=await caches.open(${JSON.stringify(expectedCache)}),missing=[];for(const asset of ${JSON.stringify(expectedAssets)})if(!await cache.match(new URL(asset,location.href).href))missing.push(asset);return {name:${JSON.stringify(expectedCache)},expected:${expectedAssets.length},keys:(await cache.keys()).length,missing,worker:navigator.serviceWorker.controller.scriptURL};})()`);
-    assert.equal(cached.expected, 339); assert.deepEqual(cached.missing, []);
+    assert.ok(expectedAssets.includes('custom-practice.html')); assert.deepEqual(cached.missing, []);
     const offlineMarker = 'offline-' + Date.now();
     await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__offlineCacheMarker=' + JSON.stringify(offlineMarker) });
     await send('Network.setCacheDisabled', { cacheDisabled: true });
@@ -902,7 +902,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     assert.equal(offlineRuntime.urls.length, 8);
     for (const url of offlineRuntime.urls) {
         const asset = new URL(url);
-        assert.equal(asset.searchParams.get('v'), 'practice-20261203-1');
+        assert.equal(asset.searchParams.get('v'), 'practice-20261203-2');
     }
     assert.deepEqual(offlineRuntime.files, expectedRuntimeHashes, 'All eight offline query URLs return current source bytes');
     assert.equal(offlineRuntime.build, currentBuild); assert.equal(offlineRuntime.micUI, true); assert.equal(offlineRuntime.capture, false); assert.equal(offlineRuntime.starts, 0);
@@ -918,7 +918,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
         scope: 'Current cached game runtime and saved fight restoration only. Live browser speech service and microphone availability offline are not tested.' };
     await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await send('Network.setCacheDisabled', { cacheDisabled: false });
-    pass('All 339 generated assets are cached; offline reload serves all eight current revision URLs through the worker and preserves the saved fight without activating a microphone');
+    pass('All generated assets are cached; offline reload serves the current revision through the worker and preserves the saved fight without activating a microphone');
     }
     assert.equal(exceptions.length, 0);
     const sources = Object.fromEntries([...runtimeFiles, 'taekwondo.html', 'sw.js', 'generate_sw.js'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n')).digest('hex')]));

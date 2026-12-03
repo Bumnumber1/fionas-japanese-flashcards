@@ -101,7 +101,8 @@
             flex-wrap: wrap;
         }
 
-        .controls button {
+        .controls .custom-practice-link { display: inline-flex; align-items: center; background: #185b4f; color: white; text-decoration: none; }
+        .controls button, .controls .custom-practice-link {
             padding: 10px 22px;
             border: none;
             border-radius: 16px;
@@ -113,7 +114,7 @@
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
         }
 
-        .controls button:hover {
+        .controls button:hover, .controls .custom-practice-link:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
@@ -1528,6 +1529,7 @@
             <button class="btn-gofish" onclick="openGoFish()">Go Fish</button>
             <a href="workbook.html" style="text-decoration:none;"><button class="btn-journey">5-Year Journey</button></a>
             <a href="arcade.html" style="text-decoration:none;"><button class="btn-arcade">🎮 Game Arcade</button></a>
+            <a class="custom-practice-link" href="custom-practice.html">Custom practice · Lessons 1–14</a>
             <a href="taekwondo.html" style="text-decoration:none;" title="Read and write hiragana and katakana, battle eleven rivals, and collect six ice cream rewards."><button class="btn-dojo">🥋 Fiona’s Dojo · 3D Taekwondo</button></a>
             <a href="kanjiride.html" style="text-decoration:none;"><button class="btn-ride">🐴 Kanji Trail Ride</button></a>
             <a href="weekly-workbook.html" style="text-decoration:none;"><button class="btn-ebook">Workbook</button></a>
@@ -1764,6 +1766,7 @@
     <script src="wordcats.js"></script>
     <script src="year1-review-data.js"></script>
     <script src="garden-material.js"></script>
+    <script src="custom-practice-data.js"></script>
     <script src="garden-session.js"></script>
     <script>
         const words = [
@@ -3619,7 +3622,7 @@
     <script>
         // Offline support: caches all course assets after the first visit
         if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-            navigator.serviceWorker.register('sw.js');
+            navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
         }
     </script>
 </body>

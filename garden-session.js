@@ -9,9 +9,9 @@
   try {
     const ids = JSON.parse(decodeURIComponent(location.hash.slice(1)));
     if (!Array.isArray(ids) || ids.length > 500 || ids.some(id => typeof id !== 'string')) throw new Error('Invalid selection');
+    const custom = params.get('custom') === '1';
     const valid = new Set(Object.values(Year1Review.catalog).flat().map(item => item.id));
-    const selected = ids.filter(id => valid.has(id));
-    const material = GardenMaterial.build(selected);
+    const material = custom ? GardenMaterial.buildCustom(ids) : GardenMaterial.build(ids.filter(id => valid.has(id)));
     window.GardenSession = { ...material, game:params.get('game'), close:()=>parent.postMessage({type:'garden-close'}, '*') };
   } catch {
     // Fail closed: malformed or missing handoffs must never load the ordinary word pool.

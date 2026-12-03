@@ -3,6 +3,42 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const G = window.DojoGame;
+  const practiceMode = new URLSearchParams(location.search).get('practice');
+  const customPractice = practiceMode !== null;
+  const practicePool = customPractice && window.CustomDojoPractice ? CustomDojoPractice.fromSelection(location.hash, practiceMode) : [];
+  function leavePractice() {
+    if (window.parent === window) location.assign('custom-practice.html#games');
+    else window.parent.postMessage({ type: 'garden-close' }, location.origin === 'null' ? '*' : location.origin);
+  }
+  if (customPractice) {
+    window.addEventListener('hashchange', () => location.reload());
+    document.body.classList.add('custom-dojo');
+    const back = $('custom-practice-back');
+    back.hidden = false;
+    back.addEventListener('click', event => { event.preventDefault(); leavePractice(); });
+    document.querySelector('.brand').href = 'custom-practice.html#games';
+    document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); leavePractice(); });
+    document.querySelector('.page-heading h1').textContent = practiceMode === 'write' ? 'Writing match' : 'Reading match';
+    document.querySelector('.page-heading .eyebrow').textContent = 'CUSTOM PRACTICE';
+    document.querySelector('.page-heading h1 + p').textContent = practicePool.length + ' selected ' + (practicePool.length === 1 ? 'item' : 'items');
+    $('pause-dialog').querySelector('h2 + p').textContent = 'Resume this match or return to your practice selection.';
+    $('leave-button').textContent = 'Return to practice';
+    $('result-rest').textContent = 'Return to practice';
+    $('moves-heading').textContent = 'Choose your technique';
+    $('reload-fight').textContent = 'Restart practice match';
+    $('game-rules').hidden = true;
+    $('save-status').textContent = 'Practice match';
+    if (!practicePool.length) {
+      document.body.classList.add('practice-unavailable');
+      $('practice-heading').textContent = 'Choose material for this match';
+      $('welcome-panel').querySelector('h2 + p').textContent = 'Return to custom practice to choose eligible words or characters.';
+      $('welcome-note').hidden = true;
+      $('start-button').textContent = 'Return to practice';
+      $('start-button').addEventListener('click', leavePractice);
+      document.documentElement.dataset.dojoReady = 'true';
+      return;
+    }
+  }
   if (!G || !window.Year1Review || !window.GardenMaterial) {
     $('welcome-note').textContent = 'The dojo could not load its lesson files. Reload this page to try again.';
     $('start-button').disabled = true;
@@ -21,7 +57,9 @@
   const material = { words, kanji: GardenMaterial.build(words.map(word => word.id)).kanji, advancedKanji: [...compoundForms.values()] };
   let saved = null;
   let storageAvailable = true;
-  try { saved = JSON.parse(localStorage.getItem(G.SAVE_VERSION) || 'null'); } catch (_) { storageAvailable = false; }
+  if (!customPractice) {
+    try { saved = JSON.parse(localStorage.getItem(G.SAVE_VERSION) || 'null'); } catch (_) { storageAvailable = false; }
+  }
   let progress = G.sanitizeProgress(saved && saved.progress);
   let fight = G.sanitizeFight(saved && saved.fight, progress);
   if (fight && fight.recorded) fight = null;
@@ -159,6 +197,7 @@
   }
 
   function save() {
+    if (customPractice) return;
     try {
       localStorage.setItem(G.SAVE_VERSION, JSON.stringify({ progress, fight, question, challengeSet, writingDraft, phase, recent, assisted, answerResolved, answerWasBlock, writingIndex, selectedMove, soundEnabled, reducedMotion }));
       storageAvailable = true;
@@ -292,7 +331,8 @@
     updatePlayView();
     updateMicrophoneControls();
     const belt = G.BELTS[selectedBelt], opponent = G.OPPONENTS[selectedBelt];
-    $('round-label').textContent = `${belt.name.toUpperCase()} BELT · MATCH ${String(selectedBelt + 1).padStart(2, '0')}`;
+    $('round-label').textContent = customPractice ? 'CUSTOM PRACTICE MATCH' :
+      `${belt.name.toUpperCase()} BELT · MATCH ${String(selectedBelt + 1).padStart(2, '0')}`;
     $('player-belt').textContent = G.BELTS[progress.belt].name + ' belt';
     $('opponent-name').textContent = opponent.name;
     $('opponent-style').textContent = opponent.title;
@@ -311,6 +351,7 @@
     if (scene) scene.setFighters({ playerBelt: G.BELTS[progress.belt].color, playerBeltPattern: G.BELTS[progress.belt].id === 'camo' ? 'camo' : null, opponent: { ...G.OPPONENTS[selectedBelt], belt: G.BELTS[selectedBelt].color, beltPattern: G.BELTS[selectedBelt].id === 'camo' ? 'camo' : null, color: G.OPPONENTS[selectedBelt].accent, scale: [.98, .93, 1.06, 1.03, .97, 1.05, .95, 1.02, .98, 1.02, 1.02][selectedBelt] || 1 } });
   }
   function renderProgress() {
+    if (customPractice) return;
     $('belt-counter').replaceChildren(document.createTextNode(String(progress.belt + 1)), Object.assign(document.createElement('span'), { textContent: '/' + G.BELTS.length }));
     $('belt-path').replaceChildren();
     G.BELTS.forEach((belt, index) => {
@@ -361,9 +402,10 @@
     const choiceLocked = Boolean(fight && question && !answerResolved && challengeSet && challengeSet.locked);
     const choiceNote = $('move-choice-note');
     if (choiceNote) choiceNote.textContent = phase === 'question' && fight && fight.pendingDamage > 0 ? 'Complete this block chance before choosing another technique.' : choiceLocked ? 'Your technique is locked for this turn because you used a hint or started writing. Finish this challenge to choose again.' : challengeSet && challengeSet.switched && phase === 'question' ? 'Your challenges stay fixed when you change technique. Speed bonuses return on the next fresh turn.' : 'Changing technique keeps its challenge. Hints and writing lock your choice for this turn.';
-    $('move-count').textContent = `${basics.length} basics · ${earned} / ${specials.length} specials`;
+    $('move-count').textContent = customPractice ? `${basics.length} techniques` : `${basics.length} basics · ${earned} / ${specials.length} specials`;
     $('move-list').replaceChildren();
     [{ kind: 'basic', name: 'The basics', note: 'All available at white belt', moves: basics }, { kind: 'special', name: 'Specials & finishers', note: 'Earn one at every new belt · harder activities, bigger hits', moves: specials }].forEach(group => {
+      if (customPractice && group.kind === 'special') return;
       const section = document.createElement('section'); section.className = 'move-section';
       const heading = document.createElement('h3'); heading.textContent = group.name;
       heading.append(Object.assign(document.createElement('small'), { textContent: group.note }));
@@ -454,14 +496,15 @@
     const key = technique.kind === 'special' ? techniqueId : 'basic';
     let entry = challengeSet.entries[key];
     if (!entry) {
-      entry = G.createQuestion(selectedBelt, material, recent, Math.random, techniqueId, progress.belt);
+      entry = customPractice ? CustomDojoPractice.question(practicePool, practiceMode, recent, techniqueId) :
+        G.createQuestion(selectedBelt, material, recent, Math.random, techniqueId, progress.belt);
       // An unavailable special can fall back to a standard activity. It shares
       // the existing basic prompt and never turns that prompt into bonus damage.
       const canonicalKey = questionKey(entry);
       if (challengeSet.entries[canonicalKey]) entry = challengeSet.entries[canonicalKey];
       else {
         challengeSet.entries[canonicalKey] = entry;
-        recent.push(entry.id); recent = recent.slice(-12);
+        recent.push(entry.id); recent = recent.slice(customPractice ? -practicePool.length : -12);
       }
       challengeSet.entries[key] = entry;
     }
@@ -539,11 +582,12 @@
     $('voice-transcript').hidden = true;
     readingStartedAt = 0;
     readingSpeedEligible = automatic && quietRetries === 0 && transientRetries === 0 && !(challengeSet && challengeSet.switched);
-    const voiceAliases = question.mode === 'word-read' ? material.kanji.filter(form => form.read === question.prompt).map(form => form.char) : [];
+    const voiceAliases = customPractice ? question.voiceAliases || [] :
+      question.mode === 'word-read' ? material.kanji.filter(form => form.read === question.prompt).map(form => form.char) : [];
     if (voice.safariMode && audioContext && audioContext.state === 'running') {
       try { const suspended = audioContext.suspend(); if (suspended && suspended.catch) suspended.catch(() => {}); } catch (_) { /* Sound is optional. */ }
     }
-    if (voice.start({ ...question, expectedKana: question.prompt, voiceAliases }, { keepAlive: Boolean(voice.safariMode || handsFree), fromTap })) updateHandsFree();
+    if (voice.start({ ...question, expectedKana: question.expectedKana || question.prompt, voiceAliases }, { keepAlive: Boolean(voice.safariMode || handsFree), fromTap })) updateHandsFree();
   }
   function resumeReading(fromTap = false) {
     if (!handsFree || listening) return;
@@ -629,14 +673,20 @@
     $('word-progress').hidden = !writingMode() || question.chars.length <= 1;
     if (question.mode === 'kana-read') {
       $('question-instruction').textContent = special ? `Read the full ${scriptName(question)} challenge aloud` : `Say this ${scriptName(question)} aloud`;
-      $('question-context').textContent = special ? 'Say all the sounds in order.' : 'Say the sound on its own or in “kotae wa ___ desu.”';
+      $('question-context').textContent = special || customPractice && !G.KANA.concat(G.KATAKANA).some(kana => kana.char === question.prompt) ?
+        'Say all the sounds in order.' : 'Say the sound on its own or in “kotae wa ___ desu.”';
       if (question.prompt.length > 1) glyph.classList.add('word');
     } else if (question.mode === 'word-read') {
       $('question-instruction').textContent = 'Read this word aloud'; glyph.classList.add('word'); $('question-context').textContent = 'Say the Japanese word, rather than its English meaning.';
+      if (question.particle) $('question-context').textContent = 'Say the reading this particle uses in a sentence.';
     } else {
       glyph.classList.add('write-prompt');
       $('question-instruction').textContent = question.mode === 'kana-write' ? `Write the ${scriptName(question)} for this sound` : 'Write this word using kanji';
       $('question-context').textContent = question.mode === 'kana-write' ? special ? `Write all ${question.chars.length} ${scriptName(question)} from memory to unleash ${technique.name}.` : `Draw the ${scriptName(question)} from memory, one stroke at a time.` : `Recall ${question.words ? 'both words' : 'the word'} and write ${question.words ? 'their' : 'its'} kanji · ${question.chars.length} character${question.chars.length === 1 ? '' : 's'}`;
+      if (question.practiceWord) {
+        $('question-instruction').textContent = 'Write the Japanese word';
+        $('question-context').textContent = `Use ${scriptName(question)}. Check each character in order.`;
+      }
       $('writing-caption').textContent = `Character ${writingIndex + 1} of ${question.chars.length} · from memory`;
       if (writing) {
         restoringWriting = true;
@@ -707,7 +757,7 @@
     quietRetries = 0; transientRetries = 0;
     if (handsFree && fight.status === 'fighting') advanceHandsFree(correct ? outcome.speedBonus ? 220 : 300 : 1600);
     else if (fight.status !== 'fighting') {
-      if (handsFree) stopHandsFree('Match complete · microphone off. Your progress is saved.');
+      if (handsFree) stopHandsFree(customPractice ? 'Practice match complete · microphone off.' : 'Match complete · microphone off. Your progress is saved.');
       else cancelVoice();
     }
   }
@@ -740,7 +790,7 @@
   }
   function finishFight() {
     stopHandsFree();
-    resultSummary = G.completeFight(progress, fight);
+    resultSummary = customPractice ? { recorded: true, won: fight.status === 'won' } : G.completeFight(progress, fight);
     if (!resultSummary.recorded) { renderLobby(); return; }
     const won = resultSummary.won;
     const milestone = G.REWARDS.find(reward => reward.id === resultSummary.rewardId);
@@ -759,6 +809,11 @@
     });
     $('result-continue').textContent = resultSummary.rewardUnlocked ? 'To the ice cream parlour →' : won ? selectedBelt === FINAL_BELT ? 'Back to the dojo →' : 'Meet your next rival →' : 'Rematch · full energy →';
     $('result-reset-game').hidden = won;
+    if (customPractice) {
+      $('result-heading').textContent = won ? 'Practice match won' : 'Practice match complete';
+      $('result-copy').textContent = 'Play again with the same selection or return to choose your next game.';
+      $('result-continue').textContent = 'Rematch →';
+    }
     if (won && scene) scene.celebrate();
     sound(won ? 'win' : 'wrong'); phase = 'result'; updatePlayView(); renderProgress(); save(); open($('result-dialog'));
   }
@@ -1041,7 +1096,10 @@
   [$('pause-dialog'), $('help-dialog'), $('reward-dialog'), $('mic-details-dialog')].forEach(dialog => dialog.addEventListener('close', () => {
     if (handsFree && !listening && !micFault) { if (phase === 'answered') advanceHandsFree(); else queueHandsFree(); }
   }));
-  $('leave-button').addEventListener('click', () => { $('pause-dialog').close(); saved = { phase }; renderLobby(); });
+  $('leave-button').addEventListener('click', () => {
+    if (customPractice) { stopHandsFree(); leavePractice(); return; }
+    $('pause-dialog').close(); saved = { phase }; renderLobby();
+  });
   $('result-continue').addEventListener('click', () => {
     const reward = resultSummary.rewardId, won = resultSummary.won;
     $('result-dialog').close(); fight = null; question = null; challengeSet = null; writingDraft = null;
@@ -1049,7 +1107,10 @@
     renderLobby();
     if (reward) openReward(reward); else if (!(won && selectedBelt === FINAL_BELT && progress.mastered)) beginFight();
   });
-  $('result-rest').addEventListener('click', () => { $('result-dialog').close(); fight = null; question = null; challengeSet = null; writingDraft = null; selectedBelt = progress.belt; renderLobby(); });
+  $('result-rest').addEventListener('click', () => {
+    if (customPractice) { leavePractice(); return; }
+    $('result-dialog').close(); fight = null; question = null; challengeSet = null; writingDraft = null; selectedBelt = progress.belt; renderLobby();
+  });
   $('result-dialog').addEventListener('cancel', event => { event.preventDefault(); $('result-rest').click(); });
   $('reward-button').addEventListener('click', () => openReward());
   $('flavour-options').querySelectorAll('button').forEach(button => { button.addEventListener('click', () => { flavor = button.dataset.flavour.toLowerCase(); renderFlavors(); }); });
@@ -1160,6 +1221,7 @@
     }
   }
   applyPreferences(); renderLobby();
+  if (customPractice) beginFight();
   document.documentElement.dataset.dojoReady = 'true';
   // Lobby intentionally requires a click to resume; answered questions retain their lock.
 })();

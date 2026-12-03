@@ -8,7 +8,7 @@ const path = require('path');
 const PAGES = [
     'index.html', 'writing.html', 'ocean.html', 'spaceship.html', 'review.html',
     'questions.html', 'voicepractice.html', 'sentencebuilder.html', 'ebook.html',
-    'workbook.html', 'weekly-workbook.html', 'arcade.html', 'kanjiride.html', 'year1-review.html', 'taekwondo.html', 'taekwondo-demo.html'
+    'workbook.html', 'weekly-workbook.html', 'arcade.html', 'kanjiride.html', 'year1-review.html', 'custom-practice.html', 'taekwondo.html', 'taekwondo-demo.html'
 ];
 
 const assets = ['./'];
@@ -19,6 +19,7 @@ assets.push('wordcats.js');
 assets.push('activities.js');
 assets.push('weekly-workbook.js');
 assets.push('year1-review.js', 'year1-review.css');
+assets.push('custom-practice.js', 'custom-practice.css', 'custom-practice-data.js', 'custom-practice-activities.js', 'custom-dojo-practice.js');
 assets.push('taekwondo.css', 'taekwondo-engine.js', 'taekwondo-writing.js', 'taekwondo-safari-stream.js', 'taekwondo-diagnostics.js', 'taekwondo-voice.js', 'taekwondo-scene.js', 'taekwondo.js');
 assets.push('taekwondo-demo.js');
 assets.push('year1-review-data.js', 'garden-material.js', 'garden-games.js', 'garden-games.css',
@@ -50,13 +51,18 @@ function isBookPage(url) {
     return new URL(url).pathname.indexOf('WorkbookPages_Correct/') !== -1;
 }
 
+function practiceAsset(name) {
+    return (name.startsWith('taekwondo') || name.startsWith('custom-') || name.startsWith('garden-') ||
+        name === 'activities.js') && (name.endsWith('.js') || name.endsWith('.css'));
+}
+
 self.addEventListener('install', e => {
     e.waitUntil(
         caches.open(CACHE)
             // A new cache name alone does not bypass Safari's HTTP cache.
-            // Refresh dojo code from the network before storing the new build.
+            // Refresh game pages and their shared code together.
             .then(c => c.addAll(ASSETS.map(asset => new Request(asset, {
-                cache: asset.startsWith('taekwondo') ? 'reload' : 'default'
+                cache: practiceAsset(asset) || asset.endsWith('.html') ? 'reload' : 'default'
             }))))
             .then(() => self.skipWaiting())
     );
@@ -93,13 +99,12 @@ function rangedResponse(req, res) {
 self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') return;
     const accept = e.request.headers.get('accept') || '';
-    const dojoName = new URL(e.request.url).pathname.split('/').pop();
-    const dojoAsset = dojoName.startsWith('taekwondo') && (dojoName.endsWith('.js') || dojoName.endsWith('.css'));
-    if (e.request.mode === 'navigate' || accept.includes('text/html') || dojoAsset) {
-        // Pages and dojo code: network first so updates apply on the next load,
+    const name = new URL(e.request.url).pathname.split('/').pop();
+    if (e.request.mode === 'navigate' || accept.includes('text/html') || practiceAsset(name)) {
+        // Pages and game code: network first so updates apply on the next load,
         // cache fallback keeps them working offline
         e.respondWith(
-            fetch(e.request, dojoAsset || dojoName === 'taekwondo.html' ? { cache: 'no-cache' } : undefined).then(resp => {
+            fetch(e.request, { cache: 'no-cache' }).then(resp => {
                 if (resp.ok) {
                     const copy = resp.clone();
                     caches.open(CACHE).then(c => c.put(e.request, copy));

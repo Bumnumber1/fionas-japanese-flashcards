@@ -37,6 +37,10 @@
     { key:'ocean', name:'Ocean Adventure', icon:'🌊', page:'ocean.html', game:'ocean', test:m=>m.kanji.some(k=>k.ocean), need:'Choose a word with ocean kanji, such as ほし or やま.', desc:'Explore the ocean writing kanji forms of checked words.' },
     { key:'ride', name:'Kanji Trail Ride', icon:'🐴', page:'kanjiride.html', game:'ride', test:m=>m.kanji.some(k=>k.ride), need:'Choose a word with trail kanji, such as ほし or やま.', desc:'Ride the trail collecting kanji forms of checked words.' }
   ];
+  const dojoGames = [
+    { key:'dojo-read', name:'Fiona’s Dojo · Read aloud', icon:'🥋', page:'taekwondo.html', practice:'read', desc:'Read your selected words and sounds to land a strike.', need:'Select a word or character with a spoken reading.' },
+    { key:'dojo-write', name:'Fiona’s Dojo · Handwriting', icon:'✍️', page:'taekwondo.html', practice:'write', desc:'Write a selected character or complete word to land a strike.', need:'Select a character or word with stroke data.' }
+  ];
   let material = GardenMaterial.build([]);
   let run = null;
   let launcher = null;
@@ -54,13 +58,60 @@
     return groups.some(a=>groups.some(b=>a!==b && a.words.filter(w=>!b.words.some(v=>v.jp===w.jp)).length>=3 && b.words.some(w=>!a.words.some(v=>v.jp===w.jp))));
   }
   function arcadeOk(key, m) { return key === 'oddone' ? oddOk(m) : Activities.canRun(key, options(m,key)); }
-  function legacyOk(def, m) { return !def.unavailable && (def.test ? def.test(m) : new Set(m.pool.map(w=>w.en)).size >= def.min); }
+  function legacyOk(def, m) {
+    if (m.custom && def.key === 'galaxy') {
+      const sounds = m.chars.map(char => char.replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 96)))
+        .filter(char => /^[あいうえおか-ぢつづて-もやゆよら-ろわをん]$/u.test(char))
+        .map(char => char.replace('ぢ', 'じ').replace('づ', 'ず'));
+      return new Set(sounds).size >= 2;
+    }
+    if (m.custom && def.key === 'fill') return m.pool.length >= 2 && m.blanks.length > 0;
+    return !def.unavailable && (def.test ? def.test(m) : new Set(GardenMaterial.cardPool(m,def.game).map(w=>w.en)).size >= (m.custom && def.key !== 'gofish' ? 2 : def.min));
+  }
+  const customNeeds = {
+    builder:'Select all the words in a lesson example.', fill:'Select two words, including the vocabulary in a lesson example.',
+    question:'Select a noun.', possession:'Select わたし, せんせい or ともだち and a different noun.',
+    likes:'Select すき, きらい and a noun.', galaxy:'Choose two full-size kana with different sounds, or only words containing them.',
+    ocean:'Select an Ocean Adventure kanji such as 星, or only words such as ほし.',
+    ride:'Select a Trail Ride kanji such as 木, or only words such as き.'
+  };
+  const wordOnlyDescriptions = {
+    galaxy:'Fly through space collecting kana from your selected words.', ocean:'Explore the ocean by writing kanji forms of your selected words.',
+    ride:'Ride the trail collecting kanji forms of your selected words.'
+  };
+  const customDescriptions = {
+    concentration:'Find matching Japanese and answer cards.', gofish:'Ask for your selected cards and collect pairs.',
+    reverse:'Choose the Japanese card for a meaning or sound.', listening:'Listen to a card and choose its answer.',
+    galaxy:'Fly through space collecting selected kana.', ocean:'Explore the ocean by writing selected kanji.',
+    ride:'Ride the trail collecting selected kanji.'
+  };
+  function list(m) {
+    if (m.custom) {
+      const core = CustomPracticeActivities.list(m).map(def => ({ key:def.key, name:def.name, icon:def.icon, desc:def.description, need:def.reason, ok:def.available }));
+      const originals = legacy.map(def => ({ ...def, desc:(!m.characters.length && wordOnlyDescriptions[def.key]) || customDescriptions[def.key] || def.desc, ok:legacyOk(def,m),
+        need:def.unavailable || customNeeds[def.key] || `Select ${def.key === 'gofish' ? 6 : 2} cards with different answers.` }));
+      return [...core, ...originals, ...dojoGames.map(def => ({...def, ok:CustomDojoPractice.targets(m.items, def.practice).length > 0}))];
+    }
+    return keys.map(key=>({ key, name:Activities.defs[key].name, icon:Activities.defs[key].icon, desc:descriptions[key], ok:arcadeOk(key,m), need:needs[key] }))
+      .concat(legacy.map(def=>({...def, ok:legacyOk(def,m), need:def.unavailable || def.need || `Choose at least ${def.min} words with different meanings.`})));
+  }
+  let definitions = [];
   function update(selected) {
     material = GardenMaterial.build(selected);
-    document.getElementById('games-summary').textContent = `${material.pool.length} checked words · ${keys.filter(key=>arcadeOk(key,material)).length + legacy.filter(def=>legacyOk(def,material)).length} games ready`;
-    const definitions = keys.map(key=>({ key, name:Activities.defs[key].name, icon:Activities.defs[key].icon, desc:descriptions[key], ok:arcadeOk(key,material), need:needs[key] }))
-      .concat(legacy.map(def=>({...def, ok:legacyOk(def,material), need:def.unavailable || def.need || `Choose at least ${def.min} words with different meanings.`})));
-    grid.innerHTML = definitions.map(def=>`<button class="garden-game-card" data-game="${def.key}" ${def.ok?'':'disabled'}><span class="game-icon" aria-hidden="true">${def.icon}</span><strong>${escHtml(def.name)}</strong><small>${escHtml(def.desc)}</small><small class="game-status">${def.ok?'Play →':escHtml(def.need)}</small></button>`).join('');
+    render();
+  }
+  function updateCustom(ids) {
+    material = GardenMaterial.buildCustom(ids);
+    render();
+  }
+  function render() {
+    definitions = list(material);
+    const count = definitions.filter(def => def.ok).length;
+    document.getElementById('games-summary').textContent = material.custom
+      ? `${count} ${count === 1 ? 'game' : 'games'} ready to play`
+      : `${material.pool.length} checked words · ${count} games ready`;
+    const all = !material.custom || document.getElementById('show-unavailable-games')?.checked;
+    grid.innerHTML = definitions.filter(def => all || def.ok).map(def=>`<button class="garden-game-card" data-game="${def.key}" ${def.ok?'':'disabled'}><span class="game-icon" aria-hidden="true">${def.icon}</span><strong>${escHtml(def.name)}</strong><small>${escHtml(def.desc)}</small><small class="game-status">${def.ok?'Play →':escHtml(def.need)}</small></button>`).join('');
   }
   function close() {
     if (run) { run.teardown(); run = null; }
@@ -71,22 +122,27 @@
     launcher?.focus();
   }
   function open(key, button) {
-    const def = legacy.find(item=>item.key===key);
-    if (def ? !legacyOk(def,material) : !keys.includes(key) || !arcadeOk(key,material)) return;
+    const name = definitions.find(item=>item.key===key);
+    if (!name?.ok || dialog.open) return;
+    const def = name.practice ? name : legacy.find(item => item.key === key);
     launcher = button;
-    const name = def || Activities.defs[key];
     document.getElementById('garden-game-title').textContent = name.icon + ' ' + name.name;
-    document.getElementById('garden-game-scope').textContent = `${material.pool.length} checked words · Close to return to your garden`;
+    document.getElementById('garden-game-scope').textContent = material.custom
+      ? `${material.pool.length} words · ${material.characters.length} character selections`
+      : `${material.pool.length} checked words · Close to return to your garden`;
     dialog.classList.toggle('embedded', !!def);
     dialog.showModal();
     document.getElementById('garden-game-close').focus();
     if (def) {
       frame = document.createElement('iframe');
-      frame.title = name.name + ' with garden selections';
+      frame.title = name.name + ' with your selections';
       frame.allow = 'microphone';
       // Pass canonical IDs in the fragment. No storage dependency, external URL, or raw HTML.
-      frame.src = `${def.page || 'review.html'}?garden=1&game=${encodeURIComponent(def.game)}#${encodeURIComponent(JSON.stringify([...material.selected]))}`;
+      const query = def.practice ? 'practice=' + def.practice : `garden=1&game=${encodeURIComponent(def.game)}${material.custom ? '&custom=1' : ''}`;
+      frame.src = `${def.page || 'review.html'}?${query}#${encodeURIComponent(JSON.stringify([...material.selected]))}`;
       host.append(frame);
+    } else if (material.custom) {
+      run = CustomPracticeActivities.start(key, host, material, null, close);
     } else {
       const o = options(material,key);
       run = Activities.startCustom(key, host, { pool:o.pool, examples:o.examples, kanjiPool:material.kanji,
@@ -97,5 +153,6 @@
   document.getElementById('garden-game-close').addEventListener('click', close);
   dialog.addEventListener('cancel', event=>{event.preventDefault();close();});
   window.addEventListener('message', event=>{if(frame && event.source===frame.contentWindow && event.data?.type==='garden-close')close();});
-  window.GardenGames = { update };
+  document.getElementById('show-unavailable-games')?.addEventListener('change', render);
+  window.GardenGames = { update, updateCustom, list, open };
 })();

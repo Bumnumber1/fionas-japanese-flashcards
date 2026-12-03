@@ -1618,3 +1618,8 @@ dialog p{
   body.is-playing.is-writing .practice-card:not(:has(#master-rule:not([hidden]))):has(#feedback:not([hidden])) #writing-canvas,body.is-playing.is-writing .practice-card:not(:has(#master-rule:not([hidden]))):has(#hint-text:not([hidden])) #writing-canvas{width:min(100%,var(--tablet-ink-size,320px))}
 }
 @media (hover:none){button:hover:enabled{transform:none}}
+.custom-dojo #journey-panel,.custom-dojo #show-journey-button,.custom-dojo [data-reset-game],
+.custom-dojo .topbar nav a:not(#custom-practice-back){display:none}
+.custom-dojo .game-layout{grid-template-columns:minmax(0,1fr)}
+.practice-unavailable .main-column > :not(.practice-card),.practice-unavailable .dojo-toolbar,
+.practice-unavailable .topbar nav button{display:none}

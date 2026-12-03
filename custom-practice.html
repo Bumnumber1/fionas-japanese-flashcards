@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fcfaf5">
+  <title>Custom practice · Fiona’s Japanese</title>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="activity-styles.css">
+  <link rel="stylesheet" href="garden-games.css">
+  <link rel="stylesheet" href="custom-practice.css">
+  <script defer src="curriculum_y1.js"></script>
+  <script defer src="curriculum.js"></script>
+  <script defer src="year1-review-data.js"></script>
+  <script defer src="wordcats.js"></script>
+  <script defer src="garden-material.js"></script>
+  <script defer src="custom-practice-data.js"></script>
+  <script defer src="kanjivg_data.js"></script>
+  <script defer src="activities.js"></script>
+  <script defer src="custom-dojo-practice.js"></script>
+  <script defer src="custom-practice-activities.js"></script>
+  <script defer src="garden-games.js"></script>
+  <script defer src="custom-practice.js"></script>
+</head>
+<body>
+  <nav class="site-nav" aria-label="Course navigation">
+    <a class="brand" href="index.html"><b lang="ja">日</b> Fiona’s Japanese</a>
+    <a href="arcade.html">Game Arcade ↗</a>
+  </nav>
+  <main>
+    <header class="practice-intro">
+      <div><p class="scope">Year 1 <span aria-hidden="true">/</span> Lessons 1–14</p><h1>Custom practice</h1>
+      <p>Pick your words and characters, then choose a game.</p></div>
+    </header>
+    <noscript>Enable JavaScript to choose your practice material.</noscript>
+    <div class="selection-bar">
+      <p id="selection-summary" role="status">0 words · 0 characters selected</p>
+      <div><button id="clear-all" class="text-action" disabled>Clear selection</button>
+      <button id="view-games" class="primary" disabled>Choose a game →</button>
+      <button id="edit-selection" class="primary" hidden>← Edit selection</button></div>
+    </div>
+    <p id="storage-status" role="status" hidden></p>
+    <section id="picker" aria-label="Choose practice material">
+      <div class="toolbar">
+        <div class="kinds" role="group" aria-label="Material">
+          <button data-kind="word" aria-pressed="true">Words</button><button data-kind="character" aria-pressed="false">Characters</button>
+        </div>
+        <label><input id="selected-only" type="checkbox"> Selected only</label>
+        <input id="search" type="search" aria-label="Search words or characters" placeholder="Search Japanese, English or romaji">
+      </div>
+      <div class="catalog-layout">
+        <nav id="category-nav" aria-label="Categories"><h2>Categories</h2><div id="categories"></div>
+          <label class="mobile-category">Category <select id="category-select"></select></label>
+        </nav>
+        <div class="item-list">
+          <div class="list-tools"><span id="results"></span><div><button id="select-shown" class="text-action">Select shown</button><button id="clear-shown" class="text-action">Clear shown</button></div></div>
+          <div id="items"></div>
+        </div>
+      </div>
+    </section>
+    <section id="games" hidden aria-labelledby="games-title">
+      <div class="games-heading"><div><h2 id="games-title" tabindex="-1">Choose a game</h2><p id="games-summary" role="status"></p></div>
+      <label><input id="show-unavailable-games" type="checkbox"> Show games that need other selections</label></div>
+      <div id="garden-game-grid" class="garden-game-grid"></div>
+    </section>
+  </main>
+  <dialog id="garden-game-dialog" aria-labelledby="garden-game-title">
+    <div class="garden-game-head"><div><h2 id="garden-game-title"></h2><p id="garden-game-scope"></p></div><button id="garden-game-close" aria-label="Close game">✕</button></div>
+    <div id="garden-game-host" class="act-host"></div>
+  </dialog>
+</body>
+</html>

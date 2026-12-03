@@ -42,6 +42,35 @@ assert.equal(context.GardenMaterial.build(['word:ほん','pattern:7']).questions
 assert.equal(context.GardenMaterial.build(['word:ねこ','pattern:5']).likes.length,0);
 assert.equal(context.GardenMaterial.build(['word:ねこ','word:すき','word:きらい','pattern:5']).likes.length,1);
 assert.equal(context.GardenMaterial.build(['word:わたし','word:ほん','pattern:9']).possessions.length,1);
+
+vm.runInContext(fs.readFileSync('custom-practice-data.js','utf8'), context);
+const custom = ids => context.GardenMaterial.buildCustom(ids);
+const chosen = custom(['word:ほし','character:ア','character:木','word:いぬ','word:made-up']);
+assert.equal(chosen.pool.length,2);
+assert.ok(chosen.pool.some(word=>word.jp==='いぬ' && word.weeks.includes(14)));
+assert.equal(chosen.questions.length,2);
+assert.deepEqual(Array.from(chosen.chars).sort(), ['ア','木']);
+assert.deepEqual(Array.from(chosen.kanji, k => k.char), ['木']);
+assert.equal(chosen.selected.size,4);
+const starWord = custom(['word:ほし']);
+assert.equal(starWord.characters.length,0);
+assert.equal(starWord.items.length,1);
+assert.deepEqual(Array.from(starWord.chars).sort(),['し','ほ']);
+assert.deepEqual(Array.from(starWord.kanji, k=>k.char),['星']);
+assert.equal(custom(['word:ほし','character:イ']).kanji.length,0);
+assert.equal(custom(['character:星']).pool.length,0);
+assert.equal(custom(['word:ほし','word:これ']).examples.some(line=>line.jp==='これ は ほし です。'),true);
+assert.equal(custom(['word:ほし']).examples.some(line=>line.tokens.includes('これ')),false);
+const choices = custom(['character:ア','character:イ','character:あ','character:っ']);
+const mixedCards = context.GardenMaterial.cardPool(choices,'quiz');
+assert.equal(new Set(mixedCards.map(card=>card.en)).size,mixedCards.length);
+assert.ok(mixedCards.some(card=>card.jp==='っ'));
+assert.ok(!mixedCards.some(card=>card.en===card.romaji),'Kana cards must conceal the romaji answer');
+const spokenCards = context.GardenMaterial.cardPool(choices,'actListening');
+assert.equal(spokenCards.length,2);
+assert.ok(!spokenCards.some(card=>card.jp==='っ'));
+assert.ok(!context.GardenMaterial.cardPool(choices,'actFillBlank').length);
+assert.deepEqual(Array.from(custom(['character:きゃ']).chars),['きゃ']);
 // Kanji mappings must continue to correspond to the real original game dictionaries.
 const ocean = vm.runInContext(fs.readFileSync('ocean.html','utf8').match(/const gameKanji = (\[[\s\S]*?\n\]);/)[1],context);
 const rideCode = fs.readFileSync('kanjiride.html','utf8').match(/<script id="kanjidata">([\s\S]*?)<\/script>/)[1];

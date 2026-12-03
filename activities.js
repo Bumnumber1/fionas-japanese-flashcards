@@ -288,19 +288,21 @@ window.Activities = (() => {
         let raw = (ctx.writing && ctx.writing.chars && ctx.writing.chars.length)
             ? ctx.writing.chars
             : distinct(ctx.pool, 5, v => v.jp).map(v => v.jp[0]);
-        const seenC = new Set();
-        const chars = raw.flatMap(c => [...String(c)]).filter(c => c !== 'ー' && !seenC.has(c) && seenC.add(c)).slice(0, 10);
+        const steps = ctx.writing?.keepUnits
+            ? shuffleArr(raw).slice(0, 10).flatMap(unit => [...unit].map((ch,index) => ({ch,unit,index})))
+            : [...new Set(raw.flatMap(c => [...String(c)]).filter(c => c !== 'ー'))].slice(0,10).map(ch => ({ch,unit:ch,index:0}));
         let idx = 0, passed = 0, attempted = 0;
         let lastUp = null; // current window mouseup handler, swapped out per character
         ctx._onTeardown(() => { if (lastUp) window.removeEventListener('mouseup', lastUp); });
         function charView() {
-            if (idx >= chars.length) return finish(host, ctx, passed, chars.length);
-            const ch = chars[idx];
+            if (idx >= steps.length) return finish(host, ctx, passed, steps.length);
+            const {ch,unit,index} = steps[idx];
             const kvg = (window.KVG_DATA && window.KVG_DATA[ch]) || null;
             el(host, `
-              ${bar(idx, chars.length)}
-              <div class="act-subtitle">Trace: <b class="trace-char-label">${escHtml(ch)}</b>
-                <button class="act-speaker act-speaker-sm" data-spk>🔊</button></div>
+              ${bar(idx, steps.length)}
+              <div class="act-subtitle">Trace: <b class="trace-char-label">${escHtml(unit)}</b>
+                ${unit !== ch ? `· ${index + 1} of ${[...unit].length} (${escHtml(ch)})` : ''}
+                ${!ctx.writing?.canSpeak || ctx.writing.canSpeak(unit) ? '<button class="act-speaker act-speaker-sm" data-spk>🔊</button>' : ''}</div>
               <div class="trace-wrap"><canvas class="trace-canvas"></canvas></div>
               <div class="act-row">
                 <button class="act-btn" data-clear>Clear</button>
@@ -308,7 +310,8 @@ window.Activities = (() => {
                 <button class="act-btn" data-skip>Skip ▸</button>
               </div>
               <div class="trace-msg" data-msg>${kvg ? 'Follow the dashed guide, stroke by stroke!' : 'Trace over the big letter!'}</div>`);
-            host.querySelector('[data-spk]').onclick = () => ctx.speak(ch);
+            const speaker = host.querySelector('[data-spk]');
+            if (speaker) speaker.onclick = () => ctx.speak(unit);
             const canvas = host.querySelector('.trace-canvas');
             const wrap = host.querySelector('.trace-wrap');
             const size = Math.min(wrap.clientWidth || 280, 320);
@@ -684,8 +687,11 @@ window.Activities = (() => {
                 rec.onresult = ev => {
                     if (graded) return; // a late result must not grade the round twice
                     let best = 0;
-                    for (const alt of ev.results[0]) {
-                        const a = normalizeJa(alt.transcript), b = normalizeJa(s.jp);
+                    const result = ev.results[0];
+                    for (let index = 0; result && index < result.length; index++) {
+                        const alt = result[index];
+                        const a = normalizeJa(alt.transcript), b = normalizeJa(s.read || s.jp);
+                        if (s.read && alt.transcript.trim() === s.jp) { best = 1; break; }
                         const shorter = Math.min(a.length, b.length), longer = Math.max(a.length, b.length);
                         const sub = shorter > 0 && longer > 0 && shorter / longer >= 0.6 && (a.includes(b) || b.includes(a));
                         const sim = a === b ? 1 : sub ? 0.85 : (longer ? 1 - lev(a, b) / longer : 0);
@@ -730,7 +736,7 @@ window.Activities = (() => {
     }
     function shop(host, ctx) {
         const items = distinct(ctx.pool.filter(v => v.pos === 'noun'), 8, v => v.jp);
-        if (items.length < 4) return quiz(host, ctx);
+        if (items.length < (ctx.strictPool ? 1 : 4)) return quiz(host, ctx);
         const priced = items.map(v => ({ ...v, price: (Math.floor(Math.random() * 9) + 1) * (Math.random() < 0.5 ? 10 : 100) }));
         let i = 0, correct = 0, purse = 0;
         const N = 6;
@@ -805,6 +811,9 @@ window.Activities = (() => {
         return COUNTER_NOUNS['ひき'].re.test(v.en) || COUNTER_NOUNS['にん'].re.test(v.en) ||
             (v.emoji && (COUNTER_NOUNS['ひき'].emo.includes(v.emoji) || COUNTER_NOUNS['にん'].emo.includes(v.emoji)));
     }
+    function genericCountingNoun(v) {
+        return v.pos === 'noun' && Boolean(v.en) && (v.jp === 'ぬいぐるみ' || !animateNoun(v));
+    }
     function counters(host, ctx) {
         // pull counters from the pool (this week + reviewed weeks) so review weeks keep their counters
         const taught = ctx.pool.filter(v => v.pos === 'counter').map(v => v.jp);
@@ -817,7 +826,7 @@ window.Activities = (() => {
             return nt.endsWith(k);
         }));
         const useKeys = keys.length ? keys : ['つ'];
-        const nouns = distinct(ctx.pool.filter(v => v.pos === 'noun' && v.emoji), 8, v => v.jp);
+        const nouns = distinct(ctx.pool.filter(v => v.pos === 'noun' && (v.emoji || ctx.strictPool)), 8, v => v.jp);
         let i = 0, correct = 0;
         const N = 8;
         function round() {
@@ -827,7 +836,7 @@ window.Activities = (() => {
             // only count nouns this counter can grammatically count
             const cn = COUNTER_NOUNS[k];
             const fit = nouns.filter(v => (cn.re.test(v.en) || (v.emoji && cn.emo.includes(v.emoji)))
-                && !(k === 'つ' && animateNoun(v)));
+                && (k !== 'つ' || genericCountingNoun(v)));
             if (ctx.strictPool && !fit.length) {
                 el(host, '<div class="act-subtitle">Choose object words in the garden to play this counting round.</div>');
                 return;
@@ -909,7 +918,7 @@ window.Activities = (() => {
     // ---------- 14. kanjimatch ----------
     function kanjimatch(host, ctx) {
         const ks = distinct(ctx.kanjiPool, 6, k => k.char);
-        if (ks.length < 3) return quiz(host, ctx);
+        if (ks.length < (ctx.strictPool ? 2 : 3)) return quiz(host, ctx);
         let sel = null, matched = 0, wrong = 0;
         const left = shuffleArr(ks), right = shuffleArr(ks);
         el(host, `
@@ -1531,7 +1540,7 @@ window.Activities = (() => {
         const teardowns = [];
         let dead = false; // set on final teardown so late async callbacks can't schedule anything
         const ctx = Object.assign(base, {
-            speak: JpSpeech.speak, sfx: Sfx, practice: !onComplete,
+            speak: base.speak || JpSpeech.speak, sfx: Sfx, practice: !onComplete,
             onComplete: (stars, c, t) => onComplete && onComplete(stars, c, t),
             _close: () => onClose && onClose(),
             _restart: () => { teardowns.forEach(f => f()); teardowns.length = 0; def.make(host, ctx); },
@@ -1553,10 +1562,10 @@ window.Activities = (() => {
             year: 0, w: 0, week: { vocab: data.pool || [], activities: [] },
             pool: data.pool || [], examples: data.examples || [], kanjiPool: data.kanjiPool || [],
             vocab: data.pool || [], writing: data.writing || null, story: data.story || null,
-            categories: data.categories || null, prevBest: data.prevBest || null,
+            categories: data.categories || null, prevBest: data.prevBest || null, speak: data.speak,
             actKey: key, strictPool: !!data.strictPool,
         }, onComplete, onClose);
     }
 
-    return { defs, start, startCustom, requires, statsOf, canRun, playable };
+    return { defs, start, startCustom, requires, statsOf, canRun, playable, genericCountingNoun };
 })();

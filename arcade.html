@@ -75,6 +75,7 @@
             font-family: inherit; font-weight: 800; font-size: 1em;
         }
         .mode-chip.active { background: linear-gradient(135deg, #ce93d8, #b39ddb); color: #fff; border-color: #9575cd; }
+        a.mode-chip { display: grid; place-items: center; text-align: center; text-decoration: none; }
         .lesson-note {
             background: #fff8e1; border: 2px dashed #ffe082; border-radius: 12px;
             padding: 9px 12px; margin: 8px 0 4px; color: #ef6c00; font-weight: 700; font-size: 0.88em;
@@ -181,6 +182,7 @@
         <div class="mode-chips" id="modeChips">
             <button class="mode-chip" data-mode="topic">🧺 By topic</button>
             <button class="mode-chip" data-mode="lesson">📚 By lesson</button>
+            <a class="mode-chip" href="custom-practice.html">Custom practice · Year 1, lessons 1–14 →</a>
         </div>
         <div class="lvl-hint" id="modeHint"></div>
     </div>

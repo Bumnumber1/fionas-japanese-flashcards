@@ -294,6 +294,121 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     window.SpeechRecognition=AuditSpeechRecognition;window.webkitSpeechRecognition=AuditSpeechRecognition;
   })();` });
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  if (process.env.DOJO_CUSTOM_PRACTICE_ONLY === '1') {
+    const apple = '[data-item="word:りんご"]', kana = '[data-item="character:ナ"]';
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/arcade.html` });
+    await waitFor('document.querySelector(\'a[href="custom-practice.html"]\')');
+    await click('a[href="custom-practice.html"]');
+    await waitFor('location.pathname.endsWith("/custom-practice.html") && document.querySelector("[data-item]")');
+    assert.equal(await evaluate("document.querySelector('#view-games').disabled"), true);
+    await click('[data-category="food"]');
+    await click(apple);
+    await click('#view-games');
+    await waitFor('document.querySelector(\'[data-game="flashcards"]\')');
+    assert.equal(await evaluate('document.querySelector(\'[data-game="memory"]\')'), null);
+    await click('#show-unavailable-games');
+    assert.equal(await evaluate('document.querySelector(\'[data-game="memory"]\').disabled'), true);
+    await click('[data-game="flashcards"]');
+    assert.equal(await evaluate("document.querySelector('#garden-game-dialog').open"), true);
+    assert.equal(await evaluate("document.querySelector('#garden-game-host [lang=ja]').textContent"), 'りんご');
+    await click('#garden-game-host [data-action=flip]');
+    assert.match(await evaluate("document.querySelector('#garden-game-host').innerText"), /apple/i);
+    await click('#garden-game-host [data-action=done]');
+    assert.equal(await evaluate("document.querySelector('#garden-game-dialog').open"), false);
+    pass('Arcade opens the category picker, explains unavailable games, and plays a selected singleton flashcard');
+
+    await click('#edit-selection');
+    await waitFor("document.querySelector('#picker').hidden === false");
+    await click('[data-kind="character"]');
+    await click('[data-category="katakana"]');
+    await click(kana);
+    await click('#view-games');
+    await waitFor("document.querySelector('#games').hidden === false && !document.querySelector('[data-game=memory]').disabled");
+    // Wait for a fresh document; the previous game grid is already ready.
+    await evaluate('document.documentElement.dataset.beforePickerReload = "true"');
+    await send('Page.reload');
+    await waitFor("!document.documentElement.dataset.beforePickerReload && document.querySelector('#games')?.hidden === false && document.querySelector('[data-game=memory]:enabled')");
+    assert.equal(await evaluate("document.querySelector('#selection-summary').textContent"), '1 word · 1 character selected');
+    await click('#edit-selection');
+    await waitFor("document.querySelector('#picker').hidden === false");
+    await click('#selected-only');
+    const shownIds = () => evaluate("Array.from(document.querySelectorAll('#items input:checked'), input => input.dataset.item)");
+    assert.deepEqual(await shownIds(), ['word:りんご']);
+    await click('[data-kind="character"]');
+    assert.deepEqual(await shownIds(), ['character:ナ']);
+    await click('#clear-all');
+    assert.deepEqual(await shownIds(), []);
+    assert.equal(await evaluate("document.querySelector('#selection-summary').textContent"), '0 words · 0 characters selected');
+    assert.equal(await evaluate("document.querySelector('#view-games').disabled"), true);
+    pass('Adding a character unlocks Memory; the mixed selection survives a reload and can be edited and cleared');
+
+    async function openCustom(mode, ids) {
+      await send('Page.navigate', { url: 'about:blank' });
+      await waitFor("location.href === 'about:blank'");
+      const url = new URL('/taekwondo.html', 'http://127.0.0.1:' + port);
+      url.searchParams.set('practice', mode);
+      url.hash = encodeURIComponent(JSON.stringify(ids));
+      await send('Page.navigate', { url: url.href });
+      await waitFor("document.documentElement.dataset.dojoReady === 'true' && location.href === " + JSON.stringify(url.href));
+    }
+    await openCustom('read', ['word:ぼうし']);
+    await evaluate("localStorage.setItem(DojoGame.SAVE_VERSION, 'campaign sentinel')");
+    for (let turn = 0; turn < 20; turn++) {
+      assert.equal(await evaluate("document.querySelector('#question-glyph').textContent"), 'ぼうし');
+      await speak('帽子');
+      await waitFor("!document.querySelector('#feedback').hidden");
+      await click('#next-button');
+      if (await evaluate("document.querySelector('#result-dialog').open")) break;
+    }
+    assert.equal(await evaluate("document.querySelector('#result-heading').textContent"), 'Practice match won');
+    assert.equal(await evaluate("localStorage.getItem(DojoGame.SAVE_VERSION)"), 'campaign sentinel');
+    await click('#result-continue');
+    assert.equal(await evaluate("document.querySelector('#question-glyph').textContent"), 'ぼうし');
+    assert.equal(await evaluate("document.querySelector('#opponent-health').getAttribute('aria-valuenow')"), '150');
+    pass('Custom singleton reading supports every turn and a full-energy rematch without campaign writes');
+    await openCustom('read', ['word:は']);
+    for (const heard of ['は', 'わ', 'wa', 'ha']) {
+      await speak(heard); await waitFor("!document.querySelector('#feedback').hidden");
+      assert.equal(await evaluate("document.querySelector('#feedback').classList.contains('wrong')"), heard === 'ha', heard);
+      await click('#next-button');
+    }
+    await openCustom('read', ['character:は']);
+    await speak('わ'); await waitFor("!document.querySelector('#feedback').hidden");
+    assert.equal(await evaluate("document.querySelector('#feedback').classList.contains('wrong')"), true);
+    pass('The topic particle accepts its Japanese spelling and spoken wa; the hiragana character keeps its own reading');
+    await openCustom('write', ['word:ぼうし', 'character:ナ', 'character:星']);
+    const seen = new Set();
+    for (let turn = 0; turn < 2; turn++) {
+      const glyph = await evaluate("document.querySelector('#question-glyph').textContent");
+      const char = { na: 'ナ', star: '星' }[glyph];
+      assert.ok(char, glyph); seen.add(char);
+      await traceCharacter(char); await click('#check-writing');
+      await waitFor("!document.querySelector('#feedback').hidden");
+      assert.equal(await evaluate("document.querySelector('#feedback').classList.contains('wrong')"), false);
+      await click('#next-button');
+    }
+    assert.equal(seen.size, 2);
+    pass('Custom writing grades only selected kana and kanji through the original handwriting controls');
+    await openCustom('write', ['word:ふく']);
+    assert.equal(await evaluate("document.querySelector('#question-glyph').textContent"), 'clothes');
+    await traceCharacter('ふ'); await click('#check-writing');
+    assert.equal(await evaluate("document.querySelector('#feedback').hidden"), true);
+    assert.equal(await evaluate("document.querySelector('#writing-caption').textContent"), 'Character 2 of 2 · from memory');
+    await traceCharacter('く'); await click('#check-writing');
+    assert.equal(await evaluate("document.querySelector('#feedback').hidden"), false);
+    assert.equal(await evaluate("document.querySelector('#feedback').classList.contains('wrong')"), false);
+    pass('A selected lesson 14 word requires every character in order before awarding a hit');
+    for (const [mode, ids] of [['read', []], ['read', ['word:bogus', 'word:ぼうし']], ['write', ['word:ふく', 'character:ー']], ['other', ['character:星']]]) {
+      await openCustom(mode, ids);
+      assert.equal(await evaluate("document.querySelector('#start-button').textContent"), 'Return to practice');
+      assert.equal(await evaluate("document.querySelector('#challenge-panel').hidden"), true);
+    }
+    assert.equal(await evaluate("localStorage.getItem('fiona-taekwondo-v1')"), 'campaign sentinel');
+    assert.equal(errors.length, 0, JSON.stringify(errors));
+    pass('Empty, mixed-unrecognized, unsupported and ineligible dojo handoffs fail closed');
+    await send('Browser.close').catch(() => {});
+    return;
+  }
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/taekwondo.html` });
   await waitFor(`typeof DojoGame!=='undefined' && typeof DojoWriting!=='undefined' && typeof DojoScene!=='undefined' && document.querySelectorAll('#move-list button').length>0`, 'Dojo initialization');
   const registration = await evaluate(`navigator.serviceWorker.register('sw.js').then(registration=>({ok:true,scope:registration.scope,active:registration.active?.state,installing:registration.installing?.state,waiting:registration.waiting?.state})).catch(error=>({ok:false,name:error.name,message:error.message,secure:isSecureContext}))`);

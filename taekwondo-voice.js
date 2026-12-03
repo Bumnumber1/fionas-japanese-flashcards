@@ -385,15 +385,15 @@
         return { text, romanKana: romajiToKana(text), roman: romanSignature(text) };
     }
 
-    function matchesForms(aliases, entry, forms) {
-        return Boolean(forms.text && aliases.length && (aliases.includes(forms.text) || aliases.includes(forms.romanKana) ||
+    function matchesForms(aliases, entry, forms, dictationSpelling) {
+        return Boolean(forms.text && aliases.length && (forms.text === dictationSpelling || aliases.includes(forms.text) || aliases.includes(forms.romanKana) ||
             aliases.includes(forms.roman) || matchesLongVowelSpelling(aliases[0], forms.text) ||
             matchesIsolatedSound(entry, forms.text, forms.romanKana)));
     }
 
     function matches(question, transcript) {
         const entry = basicKanaFor(question);
-        return matchesForms(aliasesFor(question), entry, spokenForms(transcript, entry));
+        return matchesForms(aliasesFor(question), entry, spokenForms(transcript, entry), question && question.dictationSpelling);
     }
 
     // Reuse the readings across alternatives. A large dictation result can
@@ -432,7 +432,7 @@
         alternatives = [...new Set(alternatives.filter(text => normalizeTranscript(text)))];
         if (!alternatives.length) return { error: { code: 'no-speech' } };
         const targetSound = basicKanaFor(target), aliases = aliasesFor(target);
-        const matched = alternatives.find(transcript => matchesForms(aliases, targetSound, spokenForms(transcript, targetSound)));
+        const matched = alternatives.find(transcript => matchesForms(aliases, targetSound, spokenForms(transcript, targetSound), target.dictationSpelling));
         const isolated = target.mode === 'kana-read' && /^[ぁ-ゖ]$/u.test(normalizeTranscript(target.prompt));
         // Dictation can invent a word for one syllable. An unrelated transcript
         // is inconclusive; a clearly recognized different kana remains wrong.

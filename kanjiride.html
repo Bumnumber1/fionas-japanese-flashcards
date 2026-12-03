@@ -326,6 +326,8 @@
 <script src="curriculum_y1.js"></script>
 <script src="year1-review-data.js"></script>
 <script src="garden-material.js"></script>
+<script src="wordcats.js"></script>
+<script src="custom-practice-data.js"></script>
 <script src="garden-session.js"></script>
 
 <script id="ridemath">
@@ -489,7 +491,7 @@ window.KANJI_WORLD = (function () {
         const chosen = K.filter(k => allowed.has(k.char)).map(k => ({ ...k, read:allowed.get(k.char).read,
             say:allowed.get(k.char).read, mean:allowed.get(k.char).mean, en:allowed.get(k.char).mean, trail:'garden' }));
         K.splice(0, K.length, ...chosen);
-        TRAILS.splice(0, TRAILS.length, { id:'garden', icon:'🌷', name:'Garden Trail', jp:'', blurb:'Only kanji forms of your checked words' });
+        TRAILS.splice(0, TRAILS.length, { id:'garden', icon:'🌷', name:GardenSession.custom ? 'Your practice trail' : 'Garden Trail', jp:'', blurb:GardenSession.custom && GardenSession.characters.length ? 'Ride with your selected kanji' : 'Only kanji forms of your checked words' });
     }
     const byChar = {};
     K.forEach(function (k) { byChar[k.char] = k; });
@@ -2001,7 +2003,7 @@ window.KANJI_WORLD = (function () {
     renderTitle();
 
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-        window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+        window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
     }
 })();
 </script>
