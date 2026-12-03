@@ -21,22 +21,52 @@ TOKEN = secrets.token_hex(16)
 REPORT = {"test": "ordinary Mobile Safari, native recognition, loopback origin", "taps": [],
           "captureEvents": [], "nativeAnswers": [], "completed": False}
 latest = {}
+meter_events = []
 
-# The observer samples the game's existing controls, save and trusted input events.
-# It never calls a game API, requests a microphone, changes controls, or emits speech.
+# Only the first match-click RNG is seeded to select a canonical white-belt card.
+# Native speech is observed without changing results, recognition settings or grading.
 OBSERVER = r"""
 <script>
 (() => {
-  const ids = ['start-button','handsfree-toggle','pause-button','resume-button'];
+  const ids = ['start-button','handsfree-toggle','pause-button','resume-button','voice-options','stop-listening'];
   let serial = 0, lastTap = null, lastTouch = null;
   const errors = [];
+  let seeded=false, previousRandom;
+  function endSeed() { if(previousRandom){Math.random=previousRandom; previousRandom=undefined;} }
+  document.addEventListener('click', event=>{
+    if (!seeded && event.isTrusted && event.target.closest?.('#start-button')) {
+      seeded=true; previousRandom=Math.random; Math.random=()=>.4; setTimeout(endSeed,0);
+    }
+  },true);
+  window.addEventListener('click',endSeed);
+  const nativeProto=(window.SpeechRecognition||window.webkitSpeechRecognition)?.prototype;
+  if (nativeProto) {
+    const nativeStart=nativeProto.start, observed=new WeakSet();
+    nativeProto.start=function(...args) {
+      if (!observed.has(this)) {
+        observed.add(this);
+        this.addEventListener('result',event=>{
+          const changed=[];
+          for(let i=event.resultIndex;i<event.results.length && changed.length<4;i++) {
+            const result=event.results[i];
+            changed.push({index:i,final:result.isFinal,alternatives:Array.from(result).slice(0,10)
+              .map(a=>String(a.transcript).slice(0,120))});
+          }
+          const save=JSON.parse(localStorage.getItem(window.DojoGame?.SAVE_VERSION)||'null');
+          const record={ms:Math.round(performance.now()),card:save?.question?.id,trusted:event.isTrusted,changed};
+          fetch('/__fixture_results/__TOKEN__',{method:'POST',body:JSON.stringify(record)}).catch(()=>{});
+        });
+      }
+      return Reflect.apply(nativeStart,this,args);
+    };
+  }
   window.addEventListener('error', e => { if (errors.length<8) errors.push([e.message,e.error?.stack?.slice(0,600)]); });
   function observeInput(event) {
     if (!event.isTrusted) return;
     const pointer = event.changedTouches?.[0] || event;
     const previous = event.type === 'click' ? lastTap : lastTouch;
     const evidence = {number:(previous?.number || 0)+1,type:event.type,
-      id:event.target.closest?.('button')?.id || '',x:pointer.clientX,y:pointer.clientY};
+      id:event.target.closest?.('summary')?.parentElement.id || event.target.closest?.('button')?.id || '',x:pointer.clientX,y:pointer.clientY};
     if(event.type === 'click') lastTap=evidence; else lastTouch=evidence;
   }
   for(const type of ['touchstart','pointerdown','click'])
@@ -46,10 +76,10 @@ OBSERVER = r"""
     const viewport = window.visualViewport;
     const controls = {};
     for (const id of ids) {
-      const button = el(id);
+      const button = id==='voice-options' ? el(id)?.querySelector('summary') : el(id);
       if (!button || button.disabled || !button.getClientRects().length) continue;
       const r = button.getBoundingClientRect(), x = r.x+r.width/2, y = r.y+r.height/2;
-      if (document.elementFromPoint(x,y)?.closest('button') === button)
+      if (document.elementFromPoint(x,y)?.closest('button,summary') === button)
         controls[id] = {x,y,label:button.textContent.trim()};
     }
     let saved, diagnostics;
@@ -78,7 +108,8 @@ OBSERVER = r"""
       ua:navigator.userAgent,touchPoints:navigator.maxTouchPoints,provider:typeof(window.SpeechRecognition||window.webkitSpeechRecognition),
       secure:isSecureContext,controls,neutral,lastTap,lastTouch,scale:viewport?.scale||1,
       screenWidth:screen.width,screenHeight:screen.height,viewportHeight:viewport?.height||innerHeight,
-      pause:el('pause-dialog')?.open,cue:el('voice-status')?.textContent,
+      pause:el('pause-dialog')?.open,options:el('voice-options')?.open,cue:el('voice-status')?.textContent,
+      fixtureFeedback:el('voice-transcript')?.hidden?'':el('voice-transcript')?.textContent.slice(0,160),
       mic:el('mic-session-controls')?.dataset.captureState,on:el('handsfree-toggle')?.getAttribute('aria-pressed')==='true',
       fault:diagnostics?.errorCode||window.DojoMicDiagnostics?.getSavedReport()?.snapshot?.errorCode||'',
       buildLabel:el('mic-build')?.textContent,build:diagnostics?.build,nativeEvents,timeMs:Math.round(performance.now()),
@@ -111,6 +142,24 @@ class ObserverServer(SimpleHTTPRequestHandler):
     def do_POST(self):
         global latest
         n = int(self.headers.get("Content-Length") or 0)
+        if self.path == "/__fixture_results/" + TOKEN and 0 < n < 26000:
+            event=json.loads(self.rfile.read(n))
+            answer=next((a for a in reversed(REPORT["nativeAnswers"]) if a["card"]==event.get("card") and
+                         a["startMs"]<=event.get("ms",0)),None)
+            if answer:
+                answer.setdefault("nativeResults",[]).append(event)
+                if any(result.get("final") for result in event.get("changed",[])):
+                    print("Native "+answer["style"]+" fixture final: "+json.dumps(event,ensure_ascii=False),flush=True)
+            else:
+                REPORT.setdefault("unassignedFixtureResults",[]).append(event)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == "/__meter/" + TOKEN and 0 < n < 512:
+            meter_events.append((time.monotonic(), json.loads(self.rfile.read(n))))
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path != "/__observe/" + TOKEN or not 0 < n < 15000:
             self.send_error(404)
             return
@@ -119,6 +168,10 @@ class ObserverServer(SimpleHTTPRequestHandler):
             latest = state
             if state.get("errors"):
                 REPORT["pageErrors"] = state["errors"]
+            feedback=state.get("fixtureFeedback")
+            lines=REPORT.setdefault("displayedFixtureSpeech",[])
+            if feedback and (not lines or feedback!=lines[-1]["text"]):
+                lines.append({"ms":state.get("timeMs"), "text":feedback})
             evidence = REPORT.setdefault("nativeEvents", [])
             for event in state.get("nativeEvents", []):
                 if event not in evidence:
@@ -244,34 +297,48 @@ def retry_button(state):
 
 def play_native_cards(audio, touch, state):
     answers=REPORT["nativeAnswers"]
-    for style in ("carrier", "standalone", "carrier"):
+    for style in ("standalone", "carrier", "standalone"):
         before=state
+        if style=="standalone" and not state.get("options"):
+            touch.tap("voice-options")
+            state=wait_for(lambda s:s.get("options"), "open microphone options")
+            assert turn(state)==turn(before)
         kana=before["kana"]
-        utterance=f"こたえは{kana}です" if style=="carrier" else kana
+        utterance=(f"こたえわ、{kana}です" if audio.voice=="espeak-ng/ja" else f"答えは、{kana}です。") if style=="carrier" else kana
         answer={"card":before["card"], "kana":kana, "style":style, "fixture":utterance,
                 "before":turn(before), "startMs":before["timeMs"]}
         answers.append(answer)
         answer["injection"]=audio.inject(utterance)
         if not answer["injection"].get("ok"):
             break
+        if style=="standalone" and turn(latest)==turn(before) and "stop-listening" in latest["controls"]:
+            try:
+                touch.tap("stop-listening")
+                answer["finishedByTap"]=True
+            except RuntimeError as error:
+                answer["finishControl"]=str(error)[:220]
         try:
             state=wait_for(lambda s:s["turns"]>before["turns"] or retry_button(s),
-                           "a native graded answer or retry", 14)
+                           "a native graded answer or retry", 45)
         except RuntimeError:
             state=latest
         answer["after"]=turn(state)
         answer["endMs"]=state["timeMs"]
+        answer["fixtureFeedback"]=state.get("fixtureFeedback","")
         if state["turns"]==before["turns"]:
             assert turn(before)==turn(state), (turn(before),turn(state))
             answer["outcome"]="no graded response; same card and energy"
             save(f"Native {style} audio: "+answer["outcome"])
             if len(answers)==3:
                 break
-            # A late callback from this audio must not be attributed to the
-            # next fixture. Close the recording before replaying the same card.
+            # The primary button changes from Stop to Retry during automated
+            # recovery. Let it settle before tapping so slow native input can
+            # never turn a planned Stop into another microphone request.
             if state["on"]:
-                touch.tap("handsfree-toggle")
-            state=wait_for(lambda s:not s["on"] and s["mic"]=="off", "released native microphone", 15)
+                state=wait_for(lambda s:not s["on"] or s["turns"]>before["turns"],
+                               "end of automatic retries or a late graded final",25)
+            state=wait_for(lambda s:not s["on"] and (s["mic"]=="off" or retry_button(s)),
+                           "released microphone or explicit retry", 15)
             if turn(state)!=turn(before):
                 answer["outcome"]="late grading during microphone release"
                 answer["after"]=turn(state)
@@ -296,6 +363,73 @@ def play_native_cards(audio, touch, state):
             REPORT["nextCardCue"]=latest.get("cue")
             break
     return answers
+
+
+def measure_simulator_input(audio, server, screen):
+    """Measure native microphone levels on a separate page after the dojo is finished."""
+    evidence=REPORT["inputCalibration"]={}
+    screen_point=[str(round(value/2)) for value in screen]
+    def meter(stage):
+        return any(event.get("stage")==stage for _,event in meter_events)
+    def tap_meter():
+        audio.run(["idb","ui","tap",*screen_point], 20)
+    try:
+        location=f"http://127.0.0.1:{server.server_port}/tests/ipad_input_meter.html#{TOKEN}"
+        subprocess.run(["xcrun","simctl","openurl",UDID,location],check=True,timeout=30,capture_output=True)
+        wait_for(lambda _:meter("ready"), "input meter page", 30)
+        stop=threading.Event()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            permission=pool.submit(audio.allow_prompt,stop,screen,delay_first=0)
+            try:
+                tap_meter()
+                wait_for(lambda _:meter("level") or meter("error"), "native input level samples", 35)
+            finally:
+                stop.set()
+                evidence["permission"]=permission.result()
+        if meter("error"):
+            evidence["error"]=next(event for _,event in meter_events if event.get("stage")=="error")
+            return
+        time.sleep(1.5)
+        start=time.monotonic()
+        evidence["injection"]=audio.inject("こたえはあです")
+        time.sleep(.65)
+        stop=time.monotonic()
+        readings=[(at,e["rms"]) for at,e in meter_events if e.get("stage")=="level"]
+        baseline=[rms for at,rms in readings if start-1.3<=at<start]
+        stimulus=[rms for at,rms in readings if start<=at<=stop]
+        evidence.update(baselineSamples=len(baseline),fixtureSamples=len(stimulus),
+                        baselinePeakRMS=max(baseline,default=0),fixturePeakRMS=max(stimulus,default=0))
+        threshold=max(.004,4*max(baseline,default=0))
+        evidence["raisedInputLevel"]=bool(evidence["injection"].get("ok") and len(baseline)>=4 and
+                                          sum(rms>threshold for rms in stimulus)>=3)
+    except (RuntimeError,OSError,subprocess.SubprocessError) as error:
+        evidence["error"]=str(error)[:350]
+    finally:
+        if meter("measuring") and not meter("closed"):
+            try:
+                tap_meter()
+                wait_for(lambda _:meter("closed"),"released calibration microphone",5)
+            except (RuntimeError,OSError,subprocess.SubprocessError):
+                pass
+        save("Independent Safari microphone levels: " + json.dumps({k:v for k,v in evidence.items() if k!="permission"}))
+    # Safari's single-utterance API provides a comparison when a measured
+    # microphone signal has failed to produce a graded dojo answer.
+    if evidence.get("raisedInputLevel") and meter("closed") and not REPORT.get("nativeReading",{}).get("correct"):
+        control=REPORT["oneShotControl"]={"fixture":"こたえはあです"}
+        try:
+            tap_meter()
+            wait_for(lambda _:meter("oneshot-audio") or meter("oneshot-error") or meter("oneshot-end"),
+                     "native Japanese dictation capture",15)
+            if meter("oneshot-audio") and not meter("oneshot-end"):
+                control["injection"]=audio.inject(control["fixture"])
+                time.sleep(3)
+                if not meter("oneshot-end"):
+                    tap_meter()
+                wait_for(lambda _:meter("oneshot-end") or meter("oneshot-error"),"native dictation endpoint",12)
+        except (RuntimeError,OSError,subprocess.SubprocessError) as error:
+            control["error"]=str(error)[:350]
+        control["events"]=[event for _,event in meter_events if event.get("stage","").startswith("oneshot-")]
+        save("Single-utterance native recognition control: "+json.dumps(control,ensure_ascii=False))
 
 
 def open_game(url):
@@ -341,14 +475,18 @@ def main():
     touch = Touch(audio)
     touch.tap("start-button")
     card = wait_for(lambda s:s.get("phase")=="question" and s.get("card"),"first reading card")
+    assert card["kana"]=="こ", "Expected a seeded canonical こ card"
     touch.tap("pause-button")
     wait_for(lambda s:s["pause"],"pause dialog")
     touch.tap("resume-button")
     assert turn(card)==turn(wait_for(lambda s:not s["pause"],"resumed card"))
     REPORT["pauseResume"]=True
     save("Start, Pause and Resume verified by trusted native clicks")
+    touch.tap("voice-options")
+    wait_for(lambda s:s.get("options"),"microphone options before the speaking window")
     if not state["provider"] or state["provider"]=="undefined":
         raise RuntimeError("Ordinary Safari did not expose a speech recognition provider")
+    fixture_error=None
     for attempt in range(2):
         card=latest
         if attempt and not retry_button(card):
@@ -368,7 +506,11 @@ def main():
                 save("Trusted microphone tap observed: "+state["cue"])
                 if listening(state):
                     if REPORT["audioSetup"].get("ok"):
-                        play_native_cards(audio,touch,state)
+                        try:
+                            play_native_cards(audio,touch,state)
+                        except (RuntimeError,AssertionError) as error:
+                            fixture_error=error
+                            REPORT["nativeFixtureFailure"]=str(error)[:350]
                     if latest["on"]:
                         touch.tap("handsfree-toggle")
                     # Persistence of the built-in diagnostics is debounced.
@@ -384,6 +526,12 @@ def main():
                 REPORT.setdefault("permissions",[]).append(permission.result())
         assert turn(state)==turn(card), (turn(card),turn(state))
         REPORT["retryKeptCard"]=True
+    subprocess.run(["xcrun","simctl","io",UDID,"screenshot",str(OUTPUT/"normal-tab.png")],
+                   timeout=30,check=False)
+    if REPORT["audioSetup"].get("ok"):
+        measure_simulator_input(audio,server,(state["screenWidth"],state["screenHeight"]))
+    if fixture_error is not None:
+        raise fixture_error
     REPORT["completed"]=True
     save("Finished ordinary-tab microphone playtest")
 
@@ -397,7 +545,8 @@ if __name__=="__main__":
         raise
     finally:
         try:
-            subprocess.run(["xcrun","simctl","io",UDID,"screenshot",str(OUTPUT/"normal-tab.png")],
-                           timeout=30,check=False)
+            if not (OUTPUT/"normal-tab.png").exists():
+                subprocess.run(["xcrun","simctl","io",UDID,"screenshot",str(OUTPUT/"normal-tab.png")],
+                               timeout=30,check=False)
         except (OSError,subprocess.TimeoutExpired):
             pass

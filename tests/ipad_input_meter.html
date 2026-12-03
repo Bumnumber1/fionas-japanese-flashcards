@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulator audio input check</title>
+<style>body{margin:0}button{width:100vw;height:100dvh;font:22px system-ui}</style>
+<button type="button">Measure simulator microphone input</button>
+<script>
+const endpoint = '/__meter/' + location.hash.slice(1);
+const send = state => fetch(endpoint, {method:'POST', body:JSON.stringify(state)}).catch(()=>{});
+const button = document.querySelector('button');
+let closeInput, recognition;
+let inputFinished=false;
+button.onclick = async () => {
+  if (closeInput) return closeInput();
+  if (inputFinished) {
+    if (recognition) { recognition.stop(); button.disabled=true; return; }
+    try {
+      recognition=new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+      recognition.lang='ja-JP'; recognition.continuous=false; recognition.interimResults=true;
+      recognition.onstart=()=>send({stage:'oneshot-start'});
+      recognition.onaudiostart=()=>send({stage:'oneshot-audio'});
+      recognition.onspeechstart=()=>send({stage:'oneshot-speech'});
+      recognition.onerror=e=>send({stage:'oneshot-error',code:e.error});
+      recognition.onresult=e=>{
+        const last=e.results[e.results.length-1];
+        send({stage:last.isFinal?'oneshot-final':'oneshot-interim',fixtureTranscript:last[0].transcript.slice(0,120)});
+      };
+      recognition.onend=()=>{button.disabled=true;send({stage:'oneshot-end'});};
+      recognition.start(); button.textContent='Finish native Japanese dictation';
+    } catch(error) {send({stage:'oneshot-error',code:error.name});}
+    return;
+  }
+  button.disabled = true;
+  let context, stream;
+  try {
+    context = new (window.AudioContext || window.webkitAudioContext)();
+    const ready = context.resume();
+    stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    await ready;
+    const source = context.createMediaStreamSource(stream);
+    const meter = context.createAnalyser();
+    meter.fftSize = 2048;
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    source.connect(meter); meter.connect(silent); silent.connect(context.destination);
+    const samples = new Float32Array(meter.fftSize);
+    const timer = setInterval(() => {
+      meter.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const value of samples) sum += value*value;
+      send({stage:'level', rms:Math.sqrt(sum/samples.length)});
+    }, 65);
+    closeInput = () => {
+      if (inputFinished) return;
+      inputFinished=true;
+      clearInterval(timer);
+      stream.getTracks().forEach(track => track.stop());
+      context.close(); closeInput=null; button.disabled=false; button.textContent='Start native Japanese dictation control';
+      send({stage:'closed'});
+    };
+    button.textContent='Finish input check'; button.disabled=false;
+    setTimeout(closeInput, 45000);
+    send({stage:'measuring',rate:context.sampleRate});
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    context?.close();
+    send({stage:'error',code:error.name});
+  }
+};
+send({stage:'ready'});
+</script></html>

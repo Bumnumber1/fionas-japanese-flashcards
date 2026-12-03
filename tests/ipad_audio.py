@@ -56,10 +56,10 @@ class NativeAudio:
             # the macOS voice catalogue can stall on a freshly booted runner.
             with tempfile.TemporaryDirectory(prefix="dojo-ipad-voice-probe-") as tmp:
                 wav = Path(tmp, "probe.wav")
-                if shutil.which("espeak-ng"):
+                if shutil.which("say"):
                     try:
-                        self.synthesize("espeak-ng/ja", "あ", wav)
-                        self.voice = "espeak-ng/ja"
+                        self.synthesize("Kyoko", "答えは、こです。", wav)
+                        self.voice = "Kyoko"
                     except SETUP_ERRORS as error:
                         failures.append(str(error))
                 if not self.voice and shutil.which("say"):
@@ -70,6 +70,12 @@ class NativeAudio:
                             name = match.group(1).strip()
                             self.synthesize(name, "あ", wav)
                             self.voice = name
+                    except SETUP_ERRORS as error:
+                        failures.append(str(error))
+                if not self.voice and shutil.which("espeak-ng"):
+                    try:
+                        self.synthesize("espeak-ng/ja", "こたえわ、こです", wav)
+                        self.voice = "espeak-ng/ja"
                     except SETUP_ERRORS as error:
                         failures.append(str(error))
             if not self.voice:
@@ -114,7 +120,7 @@ class NativeAudio:
         """Return transport evidence only. The caller verifies a fresh game result."""
         if not self.transport or not self.voice:
             return {"ok": False, "reason": "Audio preparation did not complete"}
-        if not re.fullmatch(r"[ぁ-ゖァ-ヺー]{1,20}", kana or ""):
+        if not re.fullmatch(r"[ぁ-ゖァ-ヺー]{1,20}|(?:こたえわ、|答えは、)[ぁ-ゖァ-ヺー]です。?", kana or ""):
             return {"ok": False, "reason": "The prompt is not a kana reading"}
         try:
             with tempfile.TemporaryDirectory(prefix="dojo-ipad-speech-") as tmp:
