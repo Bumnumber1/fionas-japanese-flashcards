@@ -235,6 +235,11 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
       return {character,strokes:paths.length};
     })()`);
   }
+  // A wrong reading needs to be a recognizable sound for an isolated kana.
+  async function differentKana() {
+    const { save } = await snapshot();
+    return save.question.reading === 'ka' ? 'す' : 'か';
+  }
   async function answerCorrect() {
     let state = await snapshot();
     const question = state.save.question;
@@ -481,7 +486,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   await evaluate(`window.__dojoSpeech.instances.at(-1).onerror?.({error:'no-speech'})`); await pause(20);
   assert.equal((await snapshot()).save.fight.turns,0,'Recognition errors must not count as learning mistakes');
   assert.equal((await snapshot()).player,100);
-  await speak('definitely-wrong'); state = await snapshot();
+  await speak(await differentKana()); state = await snapshot();
   assert.equal(state.player, 100); assert.equal(state.opponent, 150); assert.equal(state.save.fight.streak, 0);
   assert.equal(state.save.fight.pendingDamage, 10); assert.equal(state.save.progress.belt, 0);
   const afterWrong = JSON.stringify(state.save.fight.journal);
@@ -540,7 +545,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   while (true) {
     state = await snapshot(); if (state.save.fight.status !== 'fighting') break;
     const beforeHp=state.player, queued=state.save.fight.pendingDamage;
-    await speak('wrong'); state = await snapshot();
+    await speak(await differentKana()); state = await snapshot();
     assert.equal(state.save.progress.belt, 0, 'Mistakes and defenses never advance the belt');
     if(queued){assert.equal(state.player,Math.max(0,beforeHp-queued));assert.equal(state.save.fight.pendingDamage,0);}
     else {assert.equal(state.player,beforeHp);assert.ok(state.save.fight.pendingDamage>0);}
@@ -682,7 +687,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
         // Keep the special selected through a mistake: the following challenge
         // must be a basic defense, then restore that special for the next attack.
         assert.equal((await snapshot()).save.question.techniqueId, special.id);
-        await speak('wrong'); state = await snapshot();
+        await speak(await differentKana()); state = await snapshot();
         assert.equal(state.player, 100); assert.equal(state.save.fight.pendingDamage, 10);
         await nextQuestion(); state = await snapshot();
         assert.equal(state.save.selectedMove, special.id, 'Defense retains the chosen next attack');
@@ -883,7 +888,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   await click('#handsfree-toggle'); await autoReady(0);
   state=await snapshot(); await deliverTranscript(state.save.question.prompt,false); await pause(270);
   assert.equal(await evaluate('window.__dojoSpeech.stops'),1);
-  await deliverTranscript('definitely-wrong'); state=await snapshot();
+  await deliverTranscript(await differentKana()); state=await snapshot();
   assert.equal(state.save.fight.turns,1); assert.equal(state.player,100); assert.equal(state.opponent,150);
   assert.equal(state.save.fight.pendingDamage,10,'Only the actual revised final determines whether the attack or counter happens');
   assert.equal(state.save.fight.streak,0);
@@ -973,7 +978,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   pass('Captured the actual native WebGL lightning chain with real health bars and speed-combo notifications as moving video');
 
   await click('#handsfree-toggle'); await autoReady(3);
-  await deliverTranscript('definitely-wrong'); state=await snapshot();
+  await deliverTranscript(await differentKana()); state=await snapshot();
   assert.equal(state.player,100); assert.equal(state.save.fight.pendingDamage,10); assert.equal(state.save.fight.streak,0);
   assert.equal(Object.hasOwn(state.save.fight.journal.at(-1),'readingMs'),false);
   assert.equal(await evaluate(`document.querySelector('#speed-notice').hidden`),true);
@@ -1215,7 +1220,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   pass('An unclear speech transcript never counts as an answer and does not erase four real correct answers while their five-second clock continues');
   await freshReadingFight();await installFlurryObserver();
   for(let strike=0;strike<3;strike++){await answerCorrect();await nextQuestion();}
-  await speak('definitely-wrong');await nextQuestion();state=await answerCorrect();
+  await speak(await differentKana());await nextQuestion();state=await answerCorrect();
   assert.equal(state.save.fight.blocks,1);assert.equal(state.save.fight.streak,0);assert.equal(state.player,100);
   await nextQuestion();state=await answerCorrect();
   assert.equal(state.save.fight.streak,1);assert.equal((await flurryCalls()).length,0);

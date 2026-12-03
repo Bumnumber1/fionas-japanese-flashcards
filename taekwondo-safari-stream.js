@@ -10,6 +10,9 @@
     const RELEASE_TIMEOUT_MS = 4000;
     const FIRST_PERMISSION_TIMEOUT_MS = 90000;
     const AUDIO_START_TIMEOUT_MS = 15000;
+    const ANSWER_WINDOW_MS = 10000;
+    const STABLE_INTERIM_MS = 2400;
+    const SPEECH_END_GRACE_MS = 700;
 
     class DojoSafariStream {
         constructor(options) {
@@ -19,6 +22,7 @@
             this.onResult = options.onResult;
             this.onError = options.onError;
             this.onEvent = options.onEvent;
+            this.isAnswerPhrasePending = options.isAnswerPhrasePending;
             this.capture = null;
             this.armed = null;
             this.launchTimer = null;
@@ -66,8 +70,8 @@
 
         clearTargetTimers(context) {
             if (!context) return;
-            for (const timer of [context.recordTimer, context.finalTimer]) global.clearTimeout(timer);
-            context.recordTimer = context.finalTimer = null;
+            for (const timer of [context.recordTimer, context.finalTimer, context.endpointTimer]) global.clearTimeout(timer);
+            context.recordTimer = context.finalTimer = context.endpointTimer = null;
         }
 
         disarm() {
@@ -92,7 +96,7 @@
             const context = { target: Object.assign({}, target, {
                 voiceAliases: Array.isArray(target.voiceAliases) ? target.voiceAliases.slice() : []
             }), epoch, floor: this.highestSeen + 1, startedAt: null, endedAt: null,
-                interim: '', waitingFinal: false, speechDetected: false, completed: false,
+                interim: '', waitingFinal: false, speechDetected: false, phrasePending: false, completed: false,
                 captureId: null, transportRetries: 0, timingInvalid: false };
             this.armed = context;
             this.counts.arms++;
@@ -104,14 +108,11 @@
             if (!capture.nativeRequested) { this.release(capture, false); return this.launch(context); }
             if (capture.cancelled || capture.failed || capture.nativeStopRequested || capture.audioEnded || capture.retiring || capture.unownedSpeech) {
                 this.state('starting', context);
-                this.watchRelease(capture);
                 // Speech which began during feedback has no new-question owner.
                 // Its first result may arrive only after this arm. Retire that
                 // capture rather than guess which question a late final belongs to.
-                if (capture.unownedSpeech && !capture.retireAbortRequested) {
-                    capture.retireAbortRequested = true;
-                    try { capture.rec.abort(); } catch (_) { /* Release watchdog remains bounded. */ }
-                }
+                if (capture.unownedSpeech) this.abortForRelease(capture);
+                else this.watchRelease(capture);
             } else {
                 context.captureId = capture.id;
                 if (this.captureReady) {
@@ -137,26 +138,41 @@
             if (context.startedAt === null && timestamp !== null) context.startedAt = timestamp;
             if (context.recordTimer == null && !context.waitingFinal) {
                 context.recordTimer = global.setTimeout(() => {
-                    if (this.armed === context) this.expireTarget(context);
-                }, 10000);
+                    if (this.armed !== context) return;
+                    if (context.speechDetected) this.stop();
+                    else this.expireQuietTarget(context);
+                }, ANSWER_WINDOW_MS);
             }
         }
 
-        expireTarget(context) {
+        expireQuietTarget(context) {
             const capture = this.capture;
             if (this.armed !== context || !this.current(capture)) return;
-            const code = context.interim ? 'no-match' : 'no-speech';
+            // A quiet child gets another window on a warm mic. After two
+            // silent windows, ask iOS to finalize even if it sent no interim.
+            // Only this card can receive that final while the capture drains.
+            if (++capture.quietWindows >= 2) {
+                this.event('silent-reconnect');
+                if (this.armed === context) this.stop();
+                return;
+            }
+            const code = 'no-speech';
             this.disarm();
             const deliveryVersion = this.targetVersion;
             this.counts.errors++; this.lastErrorCode = code;
-            this.event('answer-timeout', { hadInterim: Boolean(context.interim) });
+            this.event('answer-timeout', { hadInterim: false });
             this.state('idle', context);
-            // Expire the unanswered target, not the native recording. A bounded
-            // controller retry may arm the same question on this open stream.
-            // Explicit Stop/Pause and the controller's retry limit still close it.
-            if (!this.destroyed && this.targetVersion === deliveryVersion && this.current(capture) && typeof this.onError === 'function') {
+            if (this.current(capture) && this.targetVersion === deliveryVersion && typeof this.onError === 'function') {
                 this.onError({ code, epoch: context.epoch, target: context.target, nativeMessage: '' });
             }
+        }
+
+        scheduleEndpoint(context, delay) {
+            global.clearTimeout(context.endpointTimer);
+            if (context.waitingFinal || context.phrasePending) return;
+            context.endpointTimer = global.setTimeout(() => {
+                if (this.armed === context) this.stop();
+            }, delay);
         }
 
         ready(capture, source) {
@@ -167,7 +183,14 @@
             if (source !== 'audio') capture.speechDetected = true;
             const context = this.armed;
             if (context && context.captureId === capture.id && !capture.retiring) {
-                if (source !== 'audio') context.speechDetected = true;
+                if (source !== 'audio' && !context.speechDetected) {
+                    // Speech can begin just as the quiet window expires. Give
+                    // that utterance its own bounded time to finish.
+                    context.speechDetected = true;
+                    capture.quietWindows = 0;
+                    global.clearTimeout(context.recordTimer);
+                    context.recordTimer = null;
+                }
                 // A first final without any capture/speech/interim evidence can
                 // score the sound, but cannot manufacture a 1ms speed bonus.
                 this.beginTarget(context, source === 'final' || capture.audioEnded ? null : now());
@@ -210,11 +233,7 @@
                 // Idle/cleanup events belong to the old native capture, not a
                 // future question. Keep its release lock until native onend.
                 this.event('idle-interruption', { code });
-                this.watchRelease(capture);
-                if (!capture.retireAbortRequested) {
-                    capture.retireAbortRequested = true;
-                    try { capture.rec.abort(); } catch (_) { /* Native end or the release watchdog owns cleanup. */ }
-                }
+                this.abortForRelease(capture);
                 return;
             }
             this.fail(capture, code, nativeMessage);
@@ -234,7 +253,7 @@
             catch (_) { this.fail(null, 'recognition-error', '', context); return false; }
             const capture = { rec, id: ++this.serial, nativeRequested: false, nativeStarted: false, speechDetected: false,
                 nativeStopRequested: false, finalAfterStop: false, acceptedFinal: false, audioEnded: false, cancelled: false, failed: false,
-                retiring: false, unownedSpeech: false, awaitingPermission, requestedAt: now(), finalHistory: [], previousLength: 0 };
+                retiring: false, unownedSpeech: false, awaitingPermission, quietWindows: 0, requestedAt: now(), finalHistory: [] };
             this.capture = capture;
             this.captureReady = false;
             this.highestSeen = -1;
@@ -255,6 +274,7 @@
                 this.state(owned && this.armed.waitingFinal ? 'processing' : owned && this.captureReady ? 'listening' : 'starting', this.armed);
             };
             rec.onaudiostart = () => { if (this.current(capture)) { this.event('audio-start'); this.ready(capture, 'audio'); } };
+            rec.onsoundstart = () => { if (this.current(capture)) { this.event('sound-start'); this.ready(capture, 'audio'); } };
             rec.onspeechstart = () => {
                 if (!this.current(capture)) return;
                 this.event('speech-start');
@@ -263,9 +283,21 @@
                     this.event('unarmed-speech');
                     return;
                 }
+                if (!this.armed.waitingFinal) {
+                    global.clearTimeout(this.armed.endpointTimer);
+                    this.armed.endedAt = null;
+                }
                 this.ready(capture, 'speech');
             };
-            rec.onspeechend = () => { if (this.current(capture)) this.event('speech-end'); };
+            rec.onspeechend = () => {
+                if (!this.current(capture) || capture.retiring) return;
+                this.event('speech-end');
+                const context = this.armed;
+                if (context && context.captureId === capture.id && context.speechDetected && !context.waitingFinal && !context.phrasePending && context.endedAt === null) {
+                    context.endedAt = now();
+                    this.scheduleEndpoint(context, SPEECH_END_GRACE_MS);
+                }
+            };
             rec.onaudioend = () => {
                 if (!this.current(capture)) return;
                 capture.audioEnded = true; this.captureReady = false; this.event('audio-end');
@@ -332,14 +364,30 @@
             if (capture.finalHistory.some((value, index) => value !== undefined && index >= length)) {
                 this.fail(capture, 'stream-history-reset'); return;
             }
-            capture.previousLength = length;
-            this.highestSeen = Math.max(this.highestSeen, length - 1);
             const context = this.armed;
+            // A removed interim has no immutable index. If it belonged to
+            // feedback, a later reuse of that slot cannot safely be assigned
+            // to this card. Get a new native owner before listening again.
+            if (context ? length < context.floor : length <= this.highestSeen) {
+                if (context && (context.speechDetected || context.waitingFinal)) {
+                    this.fail(capture, 'no-match'); return;
+                }
+                if (context) this.prepareRecovery(context);
+                this.abortForRelease(capture);
+                return;
+            }
+            this.highestSeen = length - 1;
             // Unarmed results still advance the watermark. A spoken fragment
             // during feedback is never eligible for the next activity.
             if (!context) { this.event('unarmed-result', { groups: length }); return; }
             const windowGroups = groups.slice(context.floor);
-            if (!windowGroups.length) { this.event('old-result', { groups: length }); return; }
+            if (!windowGroups.length) {
+                // The service may retract a provisional tail altogether.
+                context.interim = '';
+                context.phrasePending = false;
+                if (context.endedAt === null) global.clearTimeout(context.endpointTimer);
+                this.event('old-result', { groups: length }); return;
+            }
             const allFinal = windowGroups.every(group => group.final);
             // A new native index is eligible even when Safari supplies its final
             // directly. Interim delivery is optional and cannot be a scoring
@@ -348,8 +396,13 @@
             this.ready(capture, allFinal ? 'final' : 'interim');
             if (this.armed !== context || !this.current(capture)) return;
             const top = windowGroups.map(group => group.alternatives[0]).join(' ').trim();
-            if (!allFinal) {
+            context.phrasePending = Boolean(this.isAnswerPhrasePending && this.isAnswerPhrasePending(context.target, top));
+            if (!allFinal || context.phrasePending) {
+                const changed = transcriptKey(context.interim) !== transcriptKey(top);
                 context.interim = top;
+                if (context.phrasePending && !context.waitingFinal) context.endedAt = null;
+                if (context.phrasePending || !top) global.clearTimeout(context.endpointTimer);
+                else if (changed && context.endedAt === null) this.scheduleEndpoint(context, STABLE_INTERIM_MS);
                 this.event('interim', { groups: windowGroups.length });
                 this.state(context.waitingFinal ? 'processing' : 'listening', context, top);
                 return;
@@ -379,6 +432,7 @@
             context.waitingFinal = true;
             if (context.endedAt === null) context.endedAt = now();
             global.clearTimeout(context.recordTimer);
+            global.clearTimeout(context.endpointTimer);
             if (context.finalTimer == null) context.finalTimer = global.setTimeout(() => {
                 if (this.armed === context) this.fail(this.capture, context.interim ? 'no-match' : 'no-speech');
             }, 8000);
@@ -397,6 +451,13 @@
             catch (_) { this.fail(capture, 'recognition-error'); return false; }
             if (!this.armed) this.watchRelease(capture);
             return true;
+        }
+
+        abortForRelease(capture) {
+            this.watchRelease(capture);
+            if (!this.current(capture) || capture.retireAbortRequested) return;
+            capture.retireAbortRequested = true;
+            try { capture.rec.abort(); } catch (_) { /* The release watchdog owns cleanup. */ }
         }
 
         watchRelease(capture) {
@@ -440,7 +501,7 @@
         release(capture, resume) {
             if (this.capture !== capture) return;
             for (const timer of [capture.startTimer, capture.abortTimer, capture.releaseTimer]) global.clearTimeout(timer);
-            for (const name of ['onstart', 'onaudiostart', 'onspeechstart', 'onspeechend', 'onaudioend', 'onresult', 'onnomatch', 'onerror', 'onend']) capture.rec[name] = null;
+            for (const name of ['onstart', 'onaudiostart', 'onsoundstart', 'onspeechstart', 'onspeechend', 'onaudioend', 'onresult', 'onnomatch', 'onerror', 'onend']) capture.rec[name] = null;
             this.capture = null; this.captureReady = false;
             this.readyAfter = now() + 120;
             this.event('released');

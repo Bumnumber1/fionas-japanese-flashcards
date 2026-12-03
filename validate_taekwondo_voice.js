@@ -254,6 +254,59 @@ test('No substring, fuzzy, English, absent target, or writing-mode bypass', () =
     assert.equal(DojoVoice.matches({ mode: 'word-read', expectedKana: 'いぬ', voiceAliases: ['犬'] }, '犬です'), false);
 });
 
+test('A complete spoken answer phrase can carry any single hiragana or katakana sound', () => {
+    for (const kana of [...dojo.KANA, ...dojo.KATAKANA]) {
+        const question = { mode: 'kana-read', prompt: kana.char, reading: kana.romaji };
+        for (const opener of ['こたえは', '答えは']) {
+            assert.equal(DojoVoice.matches(question, opener + ' 「' + kana.char + '」 です。'), true, kana.char);
+        }
+    }
+    assert.equal(DojoVoice.matches(kanaQuestion, '答えは詩です。'), true);
+    assert.equal(DojoVoice.matches(kanaQuestion, '答えはシーです'), true);
+    for (const text of ['答えは', '答えは詩', '答えはです', '詩です', '前の答えは詩です', '答えは詩ですか',
+        '答えは詩ではないです', '答えは詩と犬です', '答えは答えは詩ですです', '答えは蚊です']) {
+        assert.equal(DojoVoice.matches(kanaQuestion, text), false, text);
+    }
+    for (const question of [wordQuestion, { ...kanaQuestion, difficulty: 'special' },
+        { ...kanaQuestion, challengeKind: 'special' }, { ...kanaQuestion, mode: 'kana-write' }]) {
+        assert.equal(DojoVoice.matches(question, '答えは' + question.prompt + 'です'), false);
+    }
+});
+
+test('Long marks can spell a word’s existing long vowel without inserting or losing a mora', () => {
+    for (const [expectedKana, correct, wrong] of [
+        ['きょうかしょ', 'キョーカショ', 'キョカショ'], ['きゅうり', 'キューリ', 'キュリ'],
+        ['せんせい', 'センセー', 'センセ'], ['ほうれんそう', 'ホーレンソー', 'ホーレソー'],
+        ['おおきい', 'オーキー', 'オーキ'], ['ジュース', 'じゅうす', 'じゅあす'],
+        ['ケーキ', 'けえき', 'けうき']
+    ]) {
+        for (const question of [{ mode: 'word-read', expectedKana }, { mode: 'kana-read', prompt: expectedKana, difficulty: 'special' }]) {
+            assert.equal(DojoVoice.matches(question, correct), true, correct);
+            assert.equal(DojoVoice.matches(question, wrong), false, wrong);
+        }
+    }
+    for (const [expectedKana, transcript] of [['かい', 'カー'], ['せんせい', 'セーセー'], ['がっこう', 'ガーコー'],
+        ['けーき', 'けき'], ['おばさん', 'オバーサン'], ['おもう', 'オモー'], ['ていねい', 'テーネ']]) {
+        assert.equal(DojoVoice.matches({ mode: 'word-read', expectedKana }, transcript), false, transcript);
+    }
+    for (const [expectedKana, reading, macron] of [['せんせい', 'sensei', 'sensē'], ['こうえん', 'kouen', 'kōen'],
+        ['とけい', 'tokei', 'tokē'], ['おおきい', 'ookii', 'ōkī']]) {
+        assert.equal(DojoVoice.matches({ mode: 'word-read', expectedKana, reading }, macron), true, macron);
+    }
+});
+
+test('Dictation must identify one consistent wrong kana before it costs the child energy', () => {
+    const env = environment();
+    env.voice.start(kanaQuestion);
+    env.instances[0].onresult(event(['答えは蚊です', '答えは差です']));
+    assert.equal(env.results.length, 0); assert.equal(env.errors[0].code, 'no-match');
+    env.voice.start(kanaQuestion);
+    env.instances[1].onresult(event(['答えは蚊です', 'カ']));
+    assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, false);
+    assert.equal(env.results[0].recognizedKana, 'か'); assert.equal(env.results[0].transcript, '答えは蚊です');
+    env.voice.destroy();
+});
+
 test('Japanese numeric and kanji spellings accept only their exact isolated kana sounds', () => {
     for (const [prompt, alternatives] of [
         ['に', ['2', '２', '二', '煮', '似']], ['し', ['4', '４', '四', '死', '師', '紙']],
@@ -626,6 +679,29 @@ const safariNavigator = {
     vendor: 'Apple Computer, Inc.', platform: 'MacIntel', maxTouchPoints: 0
 };
 const safariEnvironment = options => environment({ navigator: safariNavigator, exclusiveNative: true, ...(options || {}) });
+
+test('A one-answer microphone waits for the spoken phrase ending across native groups', () => {
+    for (const env of [environment(), safariEnvironment()]) {
+        env.voice.start(kanaQuestion);
+        const rec = env.instances[0]; rec.onstart(); rec.onaudiostart();
+        rec.onresult(event([''], false));
+        assert.equal(env.states.at(-1).speechDetected, false, 'An empty interim is not evidence of speech');
+        rec.onresult(cumulative([['答えは', true]]));
+        rec.onresult(cumulative([['答えは', true], ['詩', false]], 1));
+        env.tick(1000);
+        assert.equal(rec.stops, 0, 'A long pause within the phrase should not request a final');
+        assert.equal(env.results.length, 0); assert.equal(env.errors.length, 0);
+        rec.onresult(cumulative([['答えは', true], ['詩です。', true]], 1));
+        assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, true);
+        assert.equal(env.results[0].transcript, '答えは 詩です。'); assert.equal(env.results[0].recognizedKana, 'し');
+        env.voice.destroy();
+    }
+    const env = safariEnvironment(); env.voice.start(kanaQuestion);
+    const rec = env.instances[0]; rec.onstart(); rec.onaudiostart();
+    rec.onresult(event(['答えは'], true)); rec.end();
+    assert.equal(env.results.length, 0); assert.equal(env.errors[0].code, 'no-match');
+    env.voice.destroy();
+});
 
 test('Safari lifecycle policy detects desktop iPad and iOS WebKit without changing desktop Chrome', () => {
     for (const navigator of [
@@ -1018,21 +1094,103 @@ test('Safari keeps a healthy continuous capture through slow interim-to-final de
     assert.equal(env.instances.length, 1); assert.equal(rec.starts, 1); env.voice.destroy();
 });
 
-test('A quiet Safari retry reuses capture; an expired in-flight utterance needs a fresh native owner', () => {
-    for (const hadInterim of [false, true]) {
+test('Two quiet Safari windows retire a silent capture before the last automatic retry', () => {
+    const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
+    const rec = env.instances[0], stale = rec.onresult; rec.onstart(); rec.onsoundstart();
+    assert.equal(env.states.at(-1).status, 'listening');
+    assert.equal(env.states.at(-1).speechDetected, false, 'Background sound proves audio is open');
+    env.tick(10000); assert.equal(env.errors[0].code, 'no-speech'); assert.equal(rec.aborts, 0);
+    env.voice.start(wordQuestion, { keepAlive: true });
+    env.tick(10000); assert.equal(env.errors.length, 1); assert.equal(rec.stops, 1);
+    env.tick(8000); assert.equal(env.errors[1].code, 'no-speech'); assert.equal(rec.aborts, 1);
+    env.voice.start(wordQuestion, { keepAlive: true });
+    stale(cumulative([['猫', true]])); assert.equal(env.results.length, 0); assert.equal(env.instances.length, 1);
+    rec.end(); env.tick(120); const fresh = env.instances[1]; fresh.onaudiostart();
+    stale(cumulative([['猫', true]])); assert.equal(env.results.length, 0);
+    fresh.onresult(cumulative([['猫', true]])); assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, true);
+    env.voice.destroy(); assert.equal(env.timers.size, 0);
+});
+
+test('A Safari final delivered only on stop can resolve the second silent window once', () => {
+    const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
+    const rec = env.instances[0]; rec.onaudiostart(); env.tick(10000);
+    env.voice.start(wordQuestion, { keepAlive: true }); env.tick(10000);
+    assert.equal(rec.stops, 1); assert.equal(env.errors.length, 1); assert.equal(env.results.length, 0);
+    rec.onresult(cumulative([['猫', true]])); rec.onresult(cumulative([['猫', true]]));
+    assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, true);
+    rec.end(); env.voice.destroy(); assert.equal(env.timers.size, 0);
+});
+
+test('Safari requests a final for stalled dictation even when speech starts at the quiet deadline', () => {
+    const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
+    const rec = env.instances[0]; rec.onaudiostart(); env.tick(9999);
+    rec.onresult(cumulative([['ね', false]])); env.tick(1800);
+    rec.onresult(cumulative([['猫', false]])); env.tick(1600);
+    rec.onresult(cumulative([['猫', false]])); env.tick(799);
+    assert.equal(rec.stops, 0); env.tick(1); assert.equal(rec.stops, 1);
+    assert.equal(env.errors.length, 0); assert.equal(env.results.length, 0);
+    env.tick(7999); rec.onresult(cumulative([['犬', true]]));
+    assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, false, 'Only the eventual final can be graded');
+    env.voice.destroy(); assert.equal(env.timers.size, 0);
+});
+
+test('Safari lets natural speech ends finalize on a warm capture and drains a stalled speech end once', () => {
+    for (const stalled of [false, true]) {
         const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
-        const rec = env.instances[0]; rec.onstart(); rec.onaudiostart();
-        if (hadInterim) rec.onresult(cumulative([['猫', false]], 0));
-        env.tick(9999); assert.equal(env.errors.length, 0); env.tick(1);
-        assert.equal(env.errors.length, 1); assert.equal(env.errors[0].code, hadInterim ? 'no-match' : 'no-speech');
-        assert.equal(env.results.length, 0); assert.equal(rec.stops, 0); assert.equal(rec.aborts, 0); assert.equal(env.voice.captureActive, true);
-        env.voice.start(wordQuestion, { keepAlive: true });
-        if (hadInterim) {
-            rec.onresult(cumulative([['猫', true]])); assert.equal(env.results.length, 0, 'The expired utterance never answers its retry');
-            rec.end(); env.tick(120); const fresh = env.instances[1]; fresh.onstart(); fresh.onaudiostart();
-            fresh.onresult(cumulative([['猫', true]]));
-        } else rec.onresult(cumulative([['猫', true]]));
-        assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, true); assert.equal(env.instances.length, hadInterim ? 2 : 1);
+        const rec = env.instances[0]; rec.onaudiostart(); env.tick(120); rec.onspeechstart();
+        env.tick(400); rec.onspeechend(); env.tick(699);
+        assert.equal(rec.stops, 0);
+        if (stalled) { env.tick(1); assert.equal(rec.stops, 1); env.tick(2500); }
+        rec.onresult(cumulative([['猫', true]]));
+        assert.equal(env.results.length, 1); assert.equal(env.results[0].readingMs, 520);
+        assert.equal(env.errors.length, 0);
+        env.voice.destroy(); assert.equal(env.timers.size, 0);
+    }
+});
+
+test('Retracted Safari interims cancel the endpoint and never count as a final', () => {
+    const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
+    const rec = env.instances[0]; rec.onaudiostart(); rec.onresult(cumulative([['猫', false]]));
+    env.tick(600); rec.onresult(cumulative([])); env.tick(2400);
+    assert.equal(rec.stops, 0); assert.equal(env.results.length, 0);
+    rec.onresult(cumulative([['犬', false]])); env.tick(2400); assert.equal(rec.stops, 1);
+    env.tick(8000); assert.equal(env.errors.length, 1); assert.equal(env.errors[0].code, 'no-match');
+    assert.equal(env.results.length, 0); env.voice.destroy(); assert.equal(env.timers.size, 0);
+});
+
+test('A retracted feedback interim cannot hide the next answer at the recycled native index', () => {
+    for (const alreadyArmed of [false, true]) {
+        const env = safariEnvironment(); env.voice.start(kanaQuestion, { keepAlive: true });
+        const rec = env.instances[0], stale = rec.onresult; rec.onaudiostart();
+        rec.onresult(cumulative([['し', true]]));
+        rec.onresult(cumulative([['し', true], ['猫', false]], 1));
+        if (alreadyArmed) env.voice.start(wordQuestion, { keepAlive: true });
+        rec.onresult(cumulative([['し', true]], 1));
+        if (!alreadyArmed) env.voice.start(wordQuestion, { keepAlive: true });
+        assert.equal(rec.aborts, 1); assert.equal(env.instances.length, 1);
+        stale(cumulative([['し', true], ['猫', true]], 1)); assert.equal(env.results.length, 1);
+        rec.end(); env.tick(120);
+        const fresh = env.instances[1]; fresh.onaudiostart(); fresh.onresult(cumulative([['猫', true]]));
+        assert.equal(env.results.length, 2); assert.equal(env.results[1].correct, true);
+        assert.equal(env.errors.length, 0); env.voice.destroy(); assert.equal(env.timers.size, 0);
+    }
+});
+
+test('Safari waits across a pause after a final answer-phrase opener and times out an unfinished phrase', () => {
+    for (const complete of [false, true]) {
+        const env = safariEnvironment(); env.voice.start(kanaQuestion, { keepAlive: true });
+        const rec = env.instances[0]; rec.onaudiostart(); env.tick(200);
+        rec.onresult(cumulative([['答えは', true]])); rec.onspeechend(); env.tick(2700);
+        assert.equal(rec.stops, 0); assert.equal(env.results.length, 0);
+        if (complete) {
+            rec.onresult(cumulative([['答えは', true], ['詩です', true]], 1));
+            assert.equal(env.results.length, 1); assert.equal(env.results[0].correct, true);
+            assert.equal(env.results[0].readingMs, 2900); assert.equal(env.errors.length, 0);
+        } else {
+            env.tick(7300); assert.equal(rec.stops, 1); rec.end();
+            assert.equal(env.errors.length, 1); assert.equal(env.errors[0].code, 'no-match');
+            assert.equal(env.results.length, 0);
+        }
         env.voice.destroy(); assert.equal(env.timers.size, 0);
     }
 });
@@ -1056,7 +1214,7 @@ test('Microphone diagnostics retain bounded lifecycle metadata without answers o
     const diagnostics = env.voice.getDiagnostics(), encoded = JSON.stringify(diagnostics);
     assert.ok(diagnostics && typeof diagnostics === 'object');
     assert.equal(encoded.includes('猫'), false); assert.equal(encoded.includes('ねこ'), false);
-    assert.match(encoded, /2026-11-12\s+mic-3/);
+    assert.match(encoded, /2026-12-03\s+mic-4/);
     assert.ok(encoded.length < 30000, 'A bounded event history cannot grow into an audio log');
     env.voice.destroy();
 });
@@ -1194,7 +1352,8 @@ test('Disarming a Safari target preserves ownership of its unfinished native spe
         const env = safariEnvironment(); env.voice.start(wordQuestion, { keepAlive: true });
         const rec = env.instances[0]; rec.onstart(); rec.onaudiostart(); rec.onspeechstart();
         if (cause === 'timeout') {
-            env.tick(10000); assert.equal(env.errors.length, 1); assert.equal(env.errors[0].code, 'no-speech');
+            env.tick(10000); assert.equal(rec.stops, 1); assert.equal(env.errors.length, 0);
+            env.tick(8000); assert.equal(env.errors.length, 1); assert.equal(env.errors[0].code, 'no-speech');
         } else env.voice.disarm();
         env.voice.start(wordQuestion, { keepAlive: true });
         assert.equal(rec.aborts, 1, cause); assert.equal(env.instances.length, 1, cause);
