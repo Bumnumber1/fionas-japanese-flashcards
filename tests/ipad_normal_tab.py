@@ -81,9 +81,10 @@ OBSERVER = r"""
       pause:el('pause-dialog')?.open,cue:el('voice-status')?.textContent,
       mic:el('mic-session-controls')?.dataset.captureState,on:el('handsfree-toggle')?.getAttribute('aria-pressed')==='true',
       fault:diagnostics?.errorCode||window.DojoMicDiagnostics?.getSavedReport()?.snapshot?.errorCode||'',
-      build:diagnostics?.build,nativeEvents,timeMs:Math.round(performance.now()),
+      buildLabel:el('mic-build')?.textContent,build:diagnostics?.build,nativeEvents,timeMs:Math.round(performance.now()),
       errors,phase:saved?.phase,card:saved?.question?.id,kana:saved?.question?.prompt,
-      turns:saved?.fight?.journal?.length,hp:saved?.fight?.playerHp,opponent:saved?.fight?.opponentHp};
+      turns:saved?.fight?.journal?.length,lastCorrect:saved?.fight?.journal?.at(-1)?.correct,
+      hp:saved?.fight?.playerHp,opponent:saved?.fight?.opponentHp};
     fetch('/__observe/__TOKEN__',{method:'POST',body:JSON.stringify(state)}).catch(()=>{});
   }
   setInterval(tick,400);
@@ -241,13 +242,16 @@ def retry_button(state):
     return not state["on"] and state["controls"].get("handsfree-toggle",{}).get("label","").startswith("Try")
 
 
-def play_native_cards(audio, state):
+def play_native_cards(audio, touch, state):
     answers=REPORT["nativeAnswers"]
-    for _ in range(3):
+    for style in ("carrier", "standalone", "carrier"):
         before=state
-        answer={"card":before["card"], "kana":before["kana"], "before":turn(before)}
+        kana=before["kana"]
+        utterance=f"こたえは{kana}です" if style=="carrier" else kana
+        answer={"card":before["card"], "kana":kana, "style":style, "fixture":utterance,
+                "before":turn(before), "startMs":before["timeMs"]}
         answers.append(answer)
-        answer["injection"]=audio.inject(before["kana"])
+        answer["injection"]=audio.inject(utterance)
         if not answer["injection"].get("ok"):
             break
         try:
@@ -256,15 +260,34 @@ def play_native_cards(audio, state):
         except RuntimeError:
             state=latest
         answer["after"]=turn(state)
+        answer["endMs"]=state["timeMs"]
         if state["turns"]==before["turns"]:
             assert turn(before)==turn(state), (turn(before),turn(state))
             answer["outcome"]="no graded response; same card and energy"
-            break
-        correct=(state["turns"]==before["turns"]+1 and state["opponent"]<before["opponent"]
-                 and state["hp"]==before["hp"])
-        answer["outcome"]="correct" if correct else "graded without a correct attack"
-        save("Native Japanese audio graded: "+answer["outcome"])
-        if not correct or len(answers)==3:
+            save(f"Native {style} audio: "+answer["outcome"])
+            if len(answers)==3:
+                break
+            # A late callback from this audio must not be attributed to the
+            # next fixture. Close the recording before replaying the same card.
+            if state["on"]:
+                touch.tap("handsfree-toggle")
+            state=wait_for(lambda s:not s["on"] and s["mic"]=="off", "released native microphone", 15)
+            if turn(state)!=turn(before):
+                answer["outcome"]="late grading during microphone release"
+                answer["after"]=turn(state)
+                break
+            touch.tap("handsfree-toggle")
+            state=wait_for(lambda s:listening(s) or retry_button(s), "same card restarted for the next fixture", 30)
+            if not listening(state):
+                answer["retryCue"]=state["cue"]
+                break
+            assert turn(state)==turn(before), (turn(state),turn(before))
+            continue
+        assert state["turns"]==before["turns"]+1, (turn(before),turn(state))
+        assert isinstance(state.get("lastCorrect"),bool), state.get("lastCorrect")
+        answer["outcome"]="correct" if state["lastCorrect"] else "incorrect"
+        save(f"Native {style} audio graded: "+answer["outcome"])
+        if len(answers)==3:
             break
         try:
             state=wait_for(lambda s:s["turns"]==before["turns"]+1 and listening(s),
@@ -307,8 +330,9 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/taekwondo.html"
     state = open_game(url)
-    REPORT["environment"] = {k:state[k] for k in ("ua","screenWidth","screenHeight","touchPoints","secure","provider")}
+    REPORT["environment"] = {k:state[k] for k in ("ua","screenWidth","screenHeight","touchPoints","secure","provider","buildLabel")}
     assert state["touchPoints"]>0 and "Safari/" in state["ua"] and state["secure"], REPORT["environment"]
+    assert "2026-12-03 mic-4" in state["buildLabel"], state["buildLabel"]
     device_list=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","--json"]))["devices"]
     runtime,device=next((r,d) for r,ds in device_list.items() for d in ds if d["udid"]==UDID)
     assert "iPad" in device["deviceTypeIdentifier"] and device["state"]=="Booted", device
@@ -344,14 +368,15 @@ def main():
                 save("Trusted microphone tap observed: "+state["cue"])
                 if listening(state):
                     if REPORT["audioSetup"].get("ok"):
-                        play_native_cards(audio,state)
+                        play_native_cards(audio,touch,state)
                     if latest["on"]:
                         touch.tap("handsfree-toggle")
                     # Persistence of the built-in diagnostics is debounced.
                     time.sleep(.8)
                     attempts=REPORT["nativeAnswers"]
                     correct=sum(a.get("outcome")=="correct" for a in attempts)
-                    REPORT["nativeReading"]={"correct":correct,"nativeRequests":starts()-baseline,
+                    REPORT["nativeReading"]={"correct":correct,"correctStyles":sorted({a["style"] for a in attempts if a.get("outcome")=="correct"}),
+                                              "nativeRequests":starts()-baseline,
                                               "threeOnOneStream":correct==3 and starts()-baseline==1}
                     break
             finally:
