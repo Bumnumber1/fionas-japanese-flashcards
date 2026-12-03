@@ -4,7 +4,8 @@
 // DOJO_CACHE_ONLY=1 runs only the generated-worker offline runtime check.
 // DOJO_DIAGNOSTICS_ONLY=1 runs only report persistence and user-driven export.
 // DOJO_SYLLABLES_ONLY=1 runs dictation regressions and the Chrome endpoint check.
-// DOJO_MIC_ONLY=1 exercises the child-facing mic flow and interrupted capture.
+// DOJO_MIC_ONLY=1 exercises the iPhone mic controls, stalled finals, quiet
+// capture recovery, and keeping the same card across interruptions.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,7 +24,7 @@ const diagnosticsReviewOnly = process.env.DOJO_DIAGNOSTICS_REVIEW_ONLY === '1';
 const diagnosticsOnly = process.env.DOJO_DIAGNOSTICS_ONLY === '1' || diagnosticsReviewOnly;
 const syllablesOnly = process.env.DOJO_SYLLABLES_ONLY === '1';
 const micOnly = process.env.DOJO_MIC_ONLY === '1';
-const currentBuild = '2026-11-12 mic-3';
+const currentBuild = '2026-12-03 mic-4';
 const runtimeFiles = ['taekwondo.css','taekwondo-engine.js','taekwondo-writing.js','taekwondo-safari-stream.js','taekwondo-diagnostics.js','taekwondo-voice.js','taekwondo-scene.js','taekwondo.js'];
 let controls = [], cacheEvidence = null, diagnosticsEvidence = null;
 const server = http.createServer((request, response) => {
@@ -154,7 +155,13 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
             abort(){__native.aborts++;this.ready=false;if(!__native.holdAudioAfterAbort)this.active=false;if(!__native.dropEnd)setTimeout(()=>this.end(),20);}
             end(){this.active=false;this.ready=false;this.onaudioend?.();this.onend?.();}
         }
-        window.SpeechRecognition=window.webkitSpeechRecognition=NativeRecognition;
+        if (navigator.userAgent.includes('Version/')) {
+            window.SpeechRecognition=undefined;
+            window.webkitSpeechRecognition=NativeRecognition;
+        } else {
+            window.SpeechRecognition=NativeRecognition;
+            window.webkitSpeechRecognition=undefined;
+        }
         let Voice;Object.defineProperty(window,'DojoVoice',{configurable:true,get:()=>Voice,set:Ctor=>{Voice=class extends Ctor{constructor(options){super(options);window.__voice=this;}};}});
         let Writing;Object.defineProperty(window,'DojoWriting',{configurable:true,get:()=>Writing,set:Ctor=>{Writing=class extends Ctor{constructor(...args){super(...args);window.__writing=this;}};}});
         Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copiedMicDetails=text;}}});
@@ -261,6 +268,93 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
         assert.ok(after.opponent < before.opponent); assert.equal(after.player, before.player); assert.equal(after.overlaps, 0);
         await tap(primary); await waitFor('!__voice.captureActive');
         pass('A native recognizer that starts without audio and drops its end event times out safely; one primary retry accepts the same answer with microphone options closed');
+
+        await fresh(true, ['し', 'こ', 'さ']);
+        await tap(primary); await ready(1);
+        before = await snapshot();
+        await evaluate('window.__retiredResult=__native.instances[0].onresult');
+        await result([['し', false]]);
+        // No speechend, audioend, or natural final. Wait for the application
+        // to request native finalization, then provide the service's final.
+        await waitFor('__native.stops===1', 'A stalled interim requests its final', 8000);
+        assert.deepEqual((await snapshot()).save, before.save, 'An interim and a stop request cannot score');
+        await result([['詩', true]]);
+        await evaluate('__native.instances[0].end()');
+        await nextQuestion(before.save.question.id); await ready(2);
+        after = await snapshot();
+        assert.equal(after.save.question.prompt, 'こ');
+        assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+        assert.ok(after.opponent < before.opponent);
+        assert.equal(after.player, before.player);
+        before = after;
+        await evaluate(`__retiredResult({resultIndex:0,results:[Object.assign([{transcript:'こ',confidence:.9}],{isFinal:true})]})`);
+        assert.deepEqual((await snapshot()).save, before.save, 'The retired microphone cannot answer the next card');
+        await evaluate(`(() => {
+            const rec = __native.instances[1];
+            rec.emit([['こ', true]]);
+            rec.emit([['こ', true], ['猫', false]], 1);
+            rec.emit([['こ', true]], 1);
+        })()`);
+        after = await snapshot();
+        assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+        assert.ok(after.opponent < before.opponent);
+        assert.equal(after.handsfree, true);
+        assert.equal(after.overlaps, 0);
+        pass('A stalled iPhone interim requests a final, scores once on delivery and accepts fresh speech on the next card');
+
+        await nextQuestion(before.save.question.id); await ready(3);
+        before = await snapshot();
+        assert.equal(before.save.question.prompt, 'さ');
+        assert.equal(before.save.fight.journal.length, 2, 'Retracting a feedback interim cannot answer or penalize the next card');
+        await result([['差', true]]);
+        after = await snapshot();
+        assert.equal(after.save.fight.journal.length, 3);
+        assert.ok(after.opponent < before.opponent);
+        assert.equal(after.player, before.player);
+        assert.equal(after.overlaps, 0);
+        pass('Safari can withdraw a feedback interim and reuse index zero on a fresh microphone for the next card');
+
+        await fresh(true, ['こ']);
+        await tap(primary); await ready(1); before = await snapshot();
+        // The recognizer reported audio capture, but delivers no speech,
+        // silence, or end events for two complete listening windows.
+        await waitFor('__native.stops===1', 'A persistently silent microphone is asked to finish for the last hands-free retry', 28000);
+        assert.deepEqual((await snapshot()).save, before.save);
+        await evaluate('__native.instances[0].end()');
+        await ready(2);
+        after = await snapshot();
+        assert.deepEqual(after.save, before.save);
+        assert.equal(after.handsfree, true);
+        assert.equal(after.overlaps, 0);
+        await result([['子', true]]);
+        after = await snapshot();
+        assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+        assert.ok(after.opponent < before.opponent);
+        assert.equal(after.player, before.player);
+        assert.equal(after.save.fight.journal.at(-1).readingMs, undefined, 'Reconnecting cannot restart the speed clock');
+        pass('Two silent listening windows recover on a fresh iPhone microphone with the same card and health');
+
+        await fresh(true, ['こ', 'さ']);
+        await tapVoiceOption('#listen-button'); await ready(1);
+        before = await snapshot();
+        await result([['こ', false]]);
+        await tapVoiceOption('#stop-listening');
+        after = await snapshot();
+        assert.equal(after.stops, 1);
+        assert.equal(after.aborts, 0);
+        assert.deepEqual(after.save, before.save, 'Finishing one answer waits for its native final');
+        await result([['子', true]]);
+        await evaluate('__native.instances[0].end()');
+        await waitFor('!__voice.captureActive');
+        after = await snapshot();
+        assert.ok(after.opponent < before.opponent);
+        assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+        assert.equal(after.handsfree, false);
+        await tap('#next-button');
+        await waitFor(`JSON.parse(localStorage.getItem(DojoGame.SAVE_VERSION)).question.prompt==='さ'`);
+        assert.equal((await snapshot()).starts, 1);
+        pass('Finish speaking lets an iPhone learner end a manual answer and waits for its final before scoring');
+
         await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', platform: 'MacIntel' });
         await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true });
     }
@@ -395,7 +489,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     for (let turn = 0; turn < 3; turn++) {
         before = await snapshot(); manualHistory.push([['子','差','市'][turn], false]); await result(manualHistory, turn); await pause(1200);
         after = await snapshot(); assert.equal(after.starts, 1); assert.equal(after.stops, 0); assert.equal(after.aborts, 0); assert.equal(after.opponent, before.opponent);
-        assert.equal(await evaluate(`document.querySelector('#stop-listening').hidden`), true, 'Safari has privacy Stop mic instead of a finalizing Finish button');
+        assert.equal(await evaluate(`document.querySelector('#stop-listening').hidden`), false, 'Finish speaking is available while waiting for the final');
         manualHistory[turn][1] = true; await result(manualHistory, turn); after = await snapshot();
         assert.ok(after.opponent < before.opponent); assert.equal(after.player, before.player); assert.equal(after.handsfree, false); assert.equal(after.capture, true);
         assert.equal(after.diagnostics.captureState, 'on');
@@ -559,6 +653,33 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
         assert.equal(after.starts, 1); assert.equal(after.overlaps, 0);
         pass('Yellow-belt Safari stream accepts ん as ' + nasal + ', held せい and 校, retries ambiguous 火 without damage, and shows the known wrong alternative');
     }
+
+    await fresh(true, ['し', 'こ']);
+    await tap('#handsfree-toggle'); await ready(1);
+    before = await snapshot();
+    const phrase = [['答えは', true]];
+    await result(phrase);
+    after = await snapshot();
+    assert.deepEqual(after.save, before.save);
+    assert.equal(after.diagnostics.stream.armed, true, 'A finalized prefix still belongs to this card');
+    phrase.push(['詩です。', true]);
+    await result(phrase, 1);
+    after = await snapshot();
+    assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+    assert.ok(after.opponent < before.opponent);
+    assert.equal(after.player, before.player);
+    await nextQuestion(before.save.question.id);
+    before = await snapshot();
+    assert.equal(before.save.question.prompt, 'こ');
+    phrase.push(['答えは蚊です。', true]);
+    await result(phrase, 2);
+    after = await snapshot();
+    assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+    assert.ok(after.save.fight.pendingDamage > 0, 'A clear wrong sound inside the phrase still counts as a mistake');
+    assert.equal(after.opponent, before.opponent);
+    assert.equal(after.starts, 1);
+    assert.equal(after.overlaps, 0);
+    pass('A Japanese answer phrase split across two native finals scores once, and a wrong sound in the same phrase still queues a block');
     }
 
     await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'Win32' });
@@ -762,7 +883,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     assert.equal(offlineRuntime.urls.length, 8);
     for (const url of offlineRuntime.urls) {
         const asset = new URL(url);
-        assert.equal(asset.searchParams.get('v'), 'practice-20261112-2');
+        assert.equal(asset.searchParams.get('v'), 'practice-20261203-1');
     }
     assert.deepEqual(offlineRuntime.files, expectedRuntimeHashes, 'All eight offline query URLs return current source bytes');
     assert.equal(offlineRuntime.build, currentBuild); assert.equal(offlineRuntime.micUI, true); assert.equal(offlineRuntime.capture, false); assert.equal(offlineRuntime.starts, 0);

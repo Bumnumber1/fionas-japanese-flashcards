@@ -4,11 +4,11 @@
     const STORAGE_KEY = 'fiona-dojo-mic-diagnostics-v1';
     const BUILD = '2026-10-29 mic-report-1';
     const MAX_EVENTS = 192, MAX_EXPORT_EVENTS = 48, MAX_STORED_CHARS = 60 * 1024;
-    const STAGES = ['unknown', 'idle', 'starting', 'listening', 'processing', 'error', 'released', 'start-request', 'service-start', 'interim', 'final', 'native-end', 'stop-request', 'manual-reset', 'ui-open-details', 'ui-reconnect', 'ui-stop', 'snapshot', 'checkpoint', 'live-disarm', 'live-arm', 'live-answer-timeout', 'live-start', 'live-audio-start', 'live-speech-start', 'live-speech-end', 'live-audio-end', 'live-closing-abort', 'live-request', 'live-unarmed-result', 'live-old-result', 'live-interim', 'live-final', 'live-stop', 'live-error', 'live-released', 'live-end', 'live-cancel'];
+    const STAGES = ['unknown', 'idle', 'starting', 'listening', 'processing', 'error', 'released', 'start-request', 'service-start', 'interim', 'final', 'native-end', 'stop-request', 'manual-reset', 'ui-open-details', 'ui-reconnect', 'ui-stop', 'snapshot', 'checkpoint', 'live-disarm', 'live-arm', 'live-answer-timeout', 'live-silent-reconnect', 'live-transport-retry', 'live-idle-interruption', 'live-unarmed-speech', 'live-closing-result', 'live-start', 'live-audio-start', 'live-sound-start', 'live-speech-start', 'live-speech-end', 'live-audio-end', 'live-closing-abort', 'live-request', 'live-unarmed-result', 'live-old-result', 'live-interim', 'live-final', 'live-stop', 'live-error', 'live-released', 'live-end', 'live-cancel'];
     const CODES = ['unknown', 'unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'no-speech', 'no-match', 'language-not-supported', 'recognition-timeout', 'microphone-busy', 'aborted', 'invalid-question', 'recognition-error', 'stream-history-reset', 'stream-ended'];
     const NUMBERS = ['groups', 'characters', 'alternatives', 'floor', 'firstIndex', 'lastIndex', 'changedIndex', 'elapsedMs', 'checkpoints'];
     const FLAGS = ['requestedStop', 'hadInterim', 'captureReady', 'captureActive', 'armed', 'speechDetected'];
-    const ACTIVITY = new Set(['start-request', 'service-start', 'interim', 'final', 'error', 'live-request', 'live-start', 'live-audio-start', 'live-speech-start', 'live-answer-timeout', 'live-interim', 'live-final', 'live-error']);
+    const ACTIVITY = new Set(['start-request', 'service-start', 'interim', 'final', 'error', 'live-request', 'live-start', 'live-audio-start', 'live-sound-start', 'live-speech-start', 'live-answer-timeout', 'live-silent-reconnect', 'live-interim', 'live-final', 'live-error']);
     const states = ['off', 'opening', 'on', 'closing'];
     let storageAvailable = true, timer = null;
     const now = () => Date.now();

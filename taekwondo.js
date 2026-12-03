@@ -44,7 +44,7 @@
   let listening = false;
   let voiceStatus = 'idle';
   let awaitingMicPermission = false;
-  let voiceLive = false;
+  let speechDetected = false;
   let micNotice = '', micFault = null;
   let micReport = null;
   let micReportExport = null;
@@ -240,7 +240,7 @@
     selectedBelt = 0; selectedMove = 'front-kick'; writingIndex = 0;
     assisted = false; answerResolved = false; answerWasBlock = false;
     readingStartedAt = 0; readingSpeedEligible = false; quietRetries = 0; transientRetries = 0;
-    recoveryHandsFree = false; voiceStatus = 'idle'; voiceLive = false; listening = false;
+    recoveryHandsFree = false; voiceStatus = 'idle'; speechDetected = false; listening = false;
     rewardId = 'reading'; flavor = 'strawberry';
     if (writing) writing.setCharacter('', { showGuide: false });
     ['speed-notice', 'flurry-notice', 'voice-transcript'].forEach(id => { $(id).hidden = true; $(id).textContent = ''; });
@@ -501,11 +501,11 @@
     $('mic-capture-status').textContent = { off: 'Mic off', opening: 'Mic opening', on: '● Mic on', closing: 'Mic closing' }[capture];
     $('stop-microphone').hidden = !active || handsFree || (capture === 'closing' && micFault !== null);
     $('stop-microphone').disabled = capture === 'closing';
-    $('stop-listening').hidden = !listening || Boolean(voice && voice.safariMode && voiceLive);
+    $('stop-listening').hidden = !listening || (voiceStatus === 'processing' && voice && voice.safariMode);
     let cue = micNotice || 'Tap once for all the cards. Choose Allow if asked.';
     if (!voice || !voice.supported) cue = 'Ask a grown-up to open the game in a browser with Japanese speech recognition.';
     else if (voiceStatus === 'starting') cue = awaitingMicPermission ? 'Getting the microphone ready. Tap Allow if your device asks.' : 'Getting the microphone ready…';
-    else if (voiceStatus === 'listening') cue = 'Listening. Say the card out loud!';
+    else if (voiceStatus === 'listening') cue = speechDetected ? 'Listening. I hear you.' : 'Listening. Say the card out loud!';
     else if (voiceStatus === 'processing') cue = 'Checking your answer…';
     else if (!micNotice && phase === 'answered') cue = handsFree ? 'Get ready for the next card.' : 'Tap Next when you’re ready.';
     else if (!micNotice && handsFree) cue = 'Get ready for your turn.';
@@ -629,7 +629,7 @@
     $('word-progress').hidden = !writingMode() || question.chars.length <= 1;
     if (question.mode === 'kana-read') {
       $('question-instruction').textContent = special ? `Read the full ${scriptName(question)} challenge aloud` : `Say this ${scriptName(question)} aloud`;
-      $('question-context').textContent = special ? 'Say all the sounds in order.' : 'Say its sound in Japanese.';
+      $('question-context').textContent = special ? 'Say all the sounds in order.' : 'Say the sound on its own or in “kotae wa ___ desu.”';
       if (question.prompt.length > 1) glyph.classList.add('word');
     } else if (question.mode === 'word-read') {
       $('question-instruction').textContent = 'Read this word aloud'; glyph.classList.add('word'); $('question-context').textContent = 'Say the Japanese word, rather than its English meaning.';
@@ -821,19 +821,18 @@
   try {
     voice = new DojoVoice({
       onState: state => {
+        const wasListening = listening;
         voiceStatus = state.status === 'listening' && state.captureReady === false ? 'starting' : state.status;
         awaitingMicPermission = state.awaitingPermission === true;
-        if (typeof state.live === 'boolean') voiceLive = state.live;
-        else if (!voice || !voice.captureActive) voiceLive = false;
+        speechDetected = state.speechDetected === true || Boolean(state.transcript);
         listening = ['starting', 'listening', 'processing'].includes(voiceStatus);
         if (voiceStatus === 'listening' && !readingStartedAt) readingStartedAt = performance.now();
         $('stop-listening').textContent = voiceStatus === 'starting' ? 'Cancel microphone' : voiceStatus === 'processing' ? 'Finish & check' : 'Finish speaking';
         if (phase === 'question') {
           if (state.transcript) { $('voice-transcript').textContent = 'Hearing: ' + state.transcript; $('voice-transcript').hidden = false; }
           lockInputs(false);
-          renderMoves();
-        }
-        updateHandsFree();
+          if (!listening || !wasListening) renderMoves();
+        } else updateHandsFree();
       },
       onResult: result => {
         if (!readingReady()) return;

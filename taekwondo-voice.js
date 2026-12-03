@@ -196,13 +196,45 @@
         return KANA.find(([kana]) => kana === normalized) || null;
     }
 
-    function matchesIsolatedSound(question, transcript) {
-        const entry = basicKanaFor(question);
+    // The longer utterance gives dictation context for a single short sound.
+    // Both boundaries are required, so finding a kana inside a sentence can
+    // never pass the reading. Leave the original transcript intact for feedback.
+    const ANSWER_PHRASE = /^(?:答えは|こたえは)(.+)です$/u;
+    function isAnswerPhrasePending(question, transcript) {
+        const text = normalizeTranscript(transcript);
+        return (text === '答え' || text === 'こたえ' || /^(?:答えは|こたえは)/u.test(text) && !text.includes('です')) &&
+            Boolean(basicKanaFor(question));
+    }
+
+    // Dictation can write the same long vowel using kana or a chōonpu, as
+    // in きょうかしょ / キョーカショ. Compare each mora in place so a missing
+    // vowel, geminate, nasal, or different vowel still changes the answer.
+    const KANA_VOWELS = new Map(Object.entries(ROMAJI).map(([roman, kana]) => [kana.slice(-1), roman.slice(-1)]));
+    for (const [full, small] of Object.entries(SMALL_SPOKEN_KANA)) KANA_VOWELS.set(small, KANA_VOWELS.get(full));
+    const LONG_VOWELS = { a: 'あ', i: 'い', u: 'う', e: 'えい', o: 'おう' };
+    // These Year 1 words use えい or おう for a long vowel. The same
+    // letters can be separate sounds in other words (e.g. 思う / おもう).
+    const EI_OU_LONG_WORDS = new Set(['どうぶつ', 'ぞう', 'じょうぎ', 'きょうかしょ', 'ぶどう', 'ほうれんそう',
+        'こうえん', 'てつぼう', 'とけい', 'きょう', 'きれい', 'せんせい']);
+    function matchesLongVowelSpelling(expected, heard) {
+        if (!expected || expected.length !== heard.length || (!expected.includes('ー') && !heard.includes('ー')) ||
+            !/^[ぁ-ゖー]+$/u.test(expected) || !/^[ぁ-ゖー]+$/u.test(heard)) return false;
+        for (let index = 0; index < heard.length; index++) {
+            if (expected[index] === heard[index]) continue;
+            if (expected[index] !== 'ー' && heard[index] !== 'ー') return false;
+            const vowels = LONG_VOWELS[KANA_VOWELS.get(expected[index - 1])];
+            const spelled = expected[index] === 'ー' ? heard[index] : expected[index];
+            if (!vowels || !vowels.includes(spelled)) return false;
+            if (heard[index] === 'ー' && spelled !== vowels[0] && !EI_OU_LONG_WORDS.has(expected)) return false;
+        }
+        return true;
+    }
+
+    function matchesIsolatedSound(entry, normalized, romanKana) {
         if (!entry) return false;
         const [kana, reading] = entry;
         const sound = kana === 'を' ? 'お' : kana;
-        const normalized = normalizeTranscript(transcript);
-        const candidates = [normalized, romajiToKana(transcript)];
+        const candidates = [normalized, romanKana];
         for (let candidate of candidates) {
             if (!candidate) continue;
             if (kana === 'を' && candidate.startsWith('を')) candidate = 'お' + candidate.slice(1);
@@ -308,6 +340,7 @@
             add(romajiToKana(roman));
             // Preserve long vowels while recognizing standard macron notation.
             add(romanSignature(roman));
+            if (EI_OU_LONG_WORDS.has(normalized)) add(romanSignature(normalizeTranscript(roman).replaceAll('ei', 'ē')));
         }
         // Reading specials can use a whole kana word before the word-reading
         // belts. Apply only that complete word's orthography aliases; isolated
@@ -345,12 +378,30 @@
         return [...aliases];
     }
 
-    function matches(question, transcript) {
+    function spokenForms(transcript, allowPhrase) {
         const normalized = normalizeTranscript(transcript);
-        if (!normalized) return false;
-        const aliases = aliasesFor(question);
-        return aliases.includes(normalized) || aliases.includes(romajiToKana(transcript)) || aliases.includes(romanSignature(transcript)) || matchesIsolatedSound(question, transcript);
+        const phrase = allowPhrase && ANSWER_PHRASE.exec(normalized);
+        const text = phrase ? phrase[1] : normalized;
+        return { text, romanKana: romajiToKana(text), roman: romanSignature(text) };
     }
+
+    function matchesForms(aliases, entry, forms) {
+        return Boolean(forms.text && aliases.length && (aliases.includes(forms.text) || aliases.includes(forms.romanKana) ||
+            aliases.includes(forms.roman) || matchesLongVowelSpelling(aliases[0], forms.text) ||
+            matchesIsolatedSound(entry, forms.text, forms.romanKana)));
+    }
+
+    function matches(question, transcript) {
+        const entry = basicKanaFor(question);
+        return matchesForms(aliasesFor(question), entry, spokenForms(transcript, entry));
+    }
+
+    // Reuse the readings across alternatives. A large dictation result can
+    // otherwise rebuild the same 46 sets of kana aliases for every suggestion.
+    const BASIC_SOUNDS = KANA.map(entry => ({
+        entry, sound: entry[0] === 'を' ? 'お' : entry[0],
+        aliases: aliasesFor({ mode: 'kana-read', prompt: entry[0], reading: entry[1] })
+    }));
 
     const ERROR_MESSAGES = {
         unsupported: 'This browser cannot recognize Japanese speech. Open the game in a browser with Web Speech recognition, such as Chrome or Edge, using localhost or HTTPS. Reading fights require a microphone and recognized speech.',
@@ -375,27 +426,32 @@
         return /AppleWebKit/.test(ua) && (ios || (/Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox|Android/.test(ua)));
     }
 
-    const VOICE_BUILD = '2026-11-12 mic-3';
+    const VOICE_BUILD = '2026-12-03 mic-4';
 
     function judgeAlternatives(target, alternatives, readingMs) {
         alternatives = [...new Set(alternatives.filter(text => normalizeTranscript(text)))];
         if (!alternatives.length) return { error: { code: 'no-speech' } };
-        const matched = alternatives.find(transcript => matches(target, transcript));
+        const targetSound = basicKanaFor(target), aliases = aliasesFor(target);
+        const matched = alternatives.find(transcript => matchesForms(aliases, targetSound, spokenForms(transcript, targetSound)));
         const isolated = target.mode === 'kana-read' && /^[ぁ-ゖ]$/u.test(normalizeTranscript(target.prompt));
         // Dictation can invent a word for one syllable. An unrelated transcript
         // is inconclusive; a clearly recognized different kana remains wrong.
-        const soundReadings = transcript => KANA.filter(([prompt, reading]) => matches({ mode: 'kana-read', prompt, reading }, transcript))
-            // Keep を-only spellings, but count お/を as one spoken sound.
-            .filter(([prompt], index, readings) => prompt !== 'を' || !readings.slice(0, index).some(([kana]) => kana === 'お'));
         let knownAlternative;
-        let actualReadings = [];
+        let actualReading;
         if (matched === undefined && isolated) {
             // Select the actual evidence, not an unrelated top suggestion. A
             // polyphonic spelling (火: ka/hi, 名: na/mei) cannot prove a mistake.
             for (const alternative of alternatives) {
-                const readings = soundReadings(alternative);
-                if (readings.length !== 1) continue;
-                knownAlternative = alternative; actualReadings = readings; break;
+                const forms = spokenForms(alternative, targetSound);
+                const readings = BASIC_SOUNDS.filter(({ aliases, entry }) => matchesForms(aliases, entry, forms));
+                if (!readings.length || readings.some(item => item.sound !== readings[0].sound)) continue;
+                if (!actualReading) { knownAlternative = alternative; actualReading = readings[0]; }
+                else if (actualReading.sound !== readings[0].sound) {
+                    // The service suggested multiple distinct wrong sounds.
+                    // It cannot identify which reading to mark as a mistake.
+                    knownAlternative = undefined;
+                    break;
+                }
             }
             if (knownAlternative === undefined) {
                 return { error: { code: 'no-match', transcript: alternatives[0],
@@ -405,9 +461,9 @@
         const transcript = matched === undefined ? knownAlternative === undefined ? alternatives[0] : knownAlternative : matched;
         const correct = matched !== undefined;
         const kana = correct ? normalizeTranscript(target.expectedKana || target.promptJapanese || target.prompt) :
-            actualReadings.length === 1 ? actualReadings[0][0] : null;
+            actualReading && actualReading.entry[0];
         const roman = correct ? target.reading || (KANA.find(([prompt]) => prompt === kana) || [])[1] :
-            actualReadings.length === 1 ? actualReadings[0][1] : null;
+            actualReading && actualReading.entry[1];
         // Keep the vendor's spelling unchanged for grading and debugging. The
         // phonetic label explains valid kanji dictation, such as 子 -> こ (ko).
         return { result: { correct, transcript, alternatives, normalized: normalizeTranscript(transcript), readingMs,
@@ -511,7 +567,8 @@
 
         prepareEndpoint(session, transcript) {
             const candidate = normalizeTranscript(transcript);
-            if (session.stopping || session.startedAt === null || !candidate || !this.safariMode && !matches(session.target, transcript)) {
+            if (session.stopping || session.startedAt === null || !candidate || isAnswerPhrasePending(session.target, transcript) ||
+                !this.safariMode && !matches(session.target, transcript)) {
                 this.clearEndpoint(session);
                 return;
             }
@@ -630,6 +687,7 @@
             if (!this.stream) {
                 try {
                     this.stream = new global.DojoSafariStream({ Recognition: global.SpeechRecognition || global.webkitSpeechRecognition,
+                        isAnswerPhrasePending,
                         onEvent: (stage, details) => {
                             if (stage === 'request') this.hasRequestedSafariMic = true;
                             this.record('live-' + stage, details);
@@ -737,12 +795,14 @@
                     }
                     if (alternatives.length) groups.push(alternatives);
                 }
-                if (unfinished || !groups.length) {
-                    if (this.safariMode && completeHypothesis.length && session.startedAt === null) this.markReady(session, 'speech-evidence');
-                    session.interim = completeHypothesis.join(' ').trim();
+                const top = completeHypothesis.join(' ').trim();
+                if (unfinished || !groups.length || isAnswerPhrasePending(target, top)) {
+                    if (top) session.speechDetected = true;
+                    if (this.safariMode && top && session.startedAt === null) this.markReady(session, 'speech-evidence');
+                    session.interim = top;
                     this.record('interim', { groups: event.results.length, characters: session.interim.length });
                     this.prepareEndpoint(session, session.interim);
-                    this.emitState(session.stopping ? 'processing' : session.startedAt === null ? 'starting' : 'listening', session.interim, { captureReady: session.startedAt !== null, speechDetected: true });
+                    this.emitState(session.stopping ? 'processing' : session.startedAt === null ? 'starting' : 'listening', session.interim, { captureReady: session.startedAt !== null, speechDetected: session.speechDetected });
                     return;
                 }
                 this.clearEndpoint(session);
