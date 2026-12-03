@@ -857,6 +857,7 @@
         if (handsFree) recoveryHandsFree = true;
         const quiet = ['no-speech', 'no-match'].includes(error.code);
         let cue;
+        let continueListening = false;
         if (handsFree && error.retryable === true && !error.requiresGesture && transientRetries < 1) {
           transientRetries++;
           cue = 'One moment. I’m turning the mic back on.';
@@ -864,7 +865,10 @@
         } else if (handsFree && quiet && !error.requiresGesture && quietRetries < 2) {
           quietRetries++;
           cue = 'Let’s try that card again. Wait for Listening.';
-          queueHandsFree(850);
+          // On a quiet Safari stream the mic still owns this same card.
+          // A late first syllable can arrive as soon as this callback returns.
+          continueListening = error.code === 'no-speech' && voice.safariMode && voice.captureState === 'on';
+          if (!continueListening) queueHandsFree(850);
         } else {
           if (handsFree) stopHandsFree();
           micFault = error;
@@ -877,6 +881,7 @@
         $('voice-recovery').hidden = !micFault;
         lockInputs(false); renderMoves();
         updateHandsFree(cue);
+        if (continueListening) startReading(true);
       }
     });
   } catch (_) { voice = null; }

@@ -1,6 +1,7 @@
 // End-to-end dojo regression. Node 22+, Edge/Chromium. No dependencies.
 // Uses an isolated browser profile. No application source or real user save edits.
 // BROWSER_PATH and AUDIT_OUTPUT may override the browser and evidence directory.
+// Set DOJO_ANGLE=d3d11 on Windows hosts where SwiftShader cannot create a WebGL context.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,7 +42,7 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
   const port = server.address().port;
   const profile = path.join(artifacts, 'edge-isolated-profile');
   browser = spawn(process.env.BROWSER_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
-    '--headless=new', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox',
+    '--headless=new', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=' + (process.env.DOJO_ANGLE || 'swiftshader'), '--no-sandbox',
     '--disable-extensions', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
     '--remote-allow-origins=*', '--user-data-dir=' + profile, 'about:blank'
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -1538,11 +1539,11 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     await waitFor(`document.querySelector(${JSON.stringify(selector)}).open`,name+' opens');
     const geometry=await evaluate(`(() => {const dialog=document.querySelector(${JSON.stringify(selector)}),r=dialog.getBoundingClientRect();
       return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight,
-        buttons:[...dialog.querySelectorAll('button')].map(button=>{const r=button.getBoundingClientRect();return{width:r.width,height:r.height};})};})()`);
+        buttons:[...dialog.querySelectorAll('button:not([hidden])')].map(button=>{const r=button.getBoundingClientRect();return{width:r.width,height:r.height};})};})()`);
     assert.ok(geometry.x>=0&&geometry.y>=0&&geometry.right<=geometry.width+1&&geometry.bottom<=geometry.height+1,name+' stays inside the portrait screen');
     assert.ok(geometry.buttons.every(button=>button.width>=43.5&&button.height>=43.5),name+' has 44px touch targets');
-    await evaluate(`[...document.querySelector(${JSON.stringify(selector)}).querySelectorAll('button')].at(-1).scrollIntoView({block:'nearest'})`);
-    const last=await evaluate(`(() => {const r=[...document.querySelector(${JSON.stringify(selector)}).querySelectorAll('button')].at(-1).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight};})()`);
+    await evaluate(`[...document.querySelector(${JSON.stringify(selector)}).querySelectorAll('button:not([hidden])')].at(-1).scrollIntoView({block:'nearest'})`);
+    const last=await evaluate(`(() => {const r=[...document.querySelector(${JSON.stringify(selector)}).querySelectorAll('button:not([hidden])')].at(-1).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight};})()`);
     assert.ok(last.top>=0&&last.bottom<=last.height+1,name+' permits reaching its final action by internal scrolling');
     await screenshot('ipad-'+name+'-dialog');
   }
