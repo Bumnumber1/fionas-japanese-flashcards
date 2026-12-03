@@ -316,6 +316,32 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
 
         await fresh(true, ['こ']);
         await tap(primary); await ready(1); before = await snapshot();
+        // Deliver the simulated service's final on the first microtask after the
+        // quiet callback. An 850 ms retry timer used to leave this card unarmed.
+        await evaluate(`new Promise((resolve, reject) => {
+            const stream = __voice.stream, previous = stream.onError;
+            const timeout = setTimeout(() => reject(Error('No quiet window expired')), 15000);
+            stream.onError = function(error) {
+                previous.call(this, error);
+                if (error.code !== 'no-speech') return;
+                stream.onError = previous;
+                queueMicrotask(() => {
+                    __native.instances[0].emit([['子', true]]);
+                    clearTimeout(timeout);
+                    resolve();
+                });
+            };
+        })`);
+        after = await snapshot();
+        assert.equal(after.starts, 1); assert.equal(after.stops, 0); assert.equal(after.aborts, 0);
+        assert.deepEqual(after.save.question, before.save.question);
+        assert.equal(after.save.fight.journal.length, before.save.fight.journal.length + 1);
+        assert.equal(after.player, before.player); assert.ok(after.opponent < before.opponent);
+        assert.equal(after.save.fight.journal.at(-1).readingMs, undefined);
+        pass('Speech arriving immediately after the first quiet window scores on the same warm microphone without a speed bonus');
+
+        await fresh(true, ['こ']);
+        await tap(primary); await ready(1); before = await snapshot();
         // The recognizer reported audio capture, but delivers no speech,
         // silence, or end events for two complete listening windows.
         await waitFor('__native.stops===1', 'A persistently silent microphone is asked to finish for the last hands-free retry', 28000);
@@ -469,13 +495,6 @@ function pass(name) { checks.push(name); console.log('PASS ' + name); }
     assert.equal(after.handsfree, false); assert.equal(after.player, before.player); assert.equal(after.opponent, before.opponent); assert.deepEqual(after.save.question, before.save.question);
     assert.match(await evaluate(`document.querySelector('#mic-capture-status').textContent`), /off/i); assert.ok(after.aborts > 0);
     pass('Stop mic closes a persistent capture without grading or losing the assigned question');
-
-    await fresh(); await tap('#handsfree-toggle'); await ready(1); before = await snapshot();
-    await pause(11100); after = await snapshot();
-    assert.equal(after.starts, 1); assert.equal(after.stops, 0); assert.equal(after.aborts, 0); assert.equal(after.capture, true);
-    assert.equal(after.player, before.player); assert.equal(after.opponent, before.opponent); assert.deepEqual(after.save.question, before.save.question);
-    await result([[before.save.question.prompt, true]]); assert.ok((await snapshot()).opponent < before.opponent);
-    pass('A ten-second quiet question retries on the same native microphone without a stop, restart, health penalty, or replacement question');
 
     await fresh(); await tap('#handsfree-toggle'); await ready(1); before = await snapshot();
     await evaluate(`__native.dropEnd=true;__native.holdAudioAfterAbort=true;__native.instances[0].onerror?.({error:'network',message:'Synthetic speech service unavailable'})`);
